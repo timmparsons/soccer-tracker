@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Join your team | Master Touch</title>
+  <link rel="icon" type="image/png" href="/images/app-icon-180.png" />
+  <link rel="stylesheet" href="/css/style.css?v=3" />
+  <style>
+    .join { max-width: 420px; margin: 56px auto; padding: 0 20px; }
+    .join-card { background: #fff; border: 1px solid #e8eef4; border-radius: 24px; padding: 28px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06); text-align: center; }
+    .join img { border-radius: 16px; display: block; margin: 0 auto 16px; }
+    .join h1 { font-size: 26px; font-weight: 900; margin-bottom: 8px; }
+    .join p { color: var(--muted); font-weight: 600; }
+    .join .club { color: var(--dark); font-weight: 700; margin-bottom: 4px; }
+    .join .btn { display: block; width: 100%; margin-top: 20px; font-weight: 900; }
+    .join .stores { display: flex; gap: 10px; margin-top: 12px; }
+    .join .store { flex: 1; padding: 12px; border-radius: 14px; background: #f5f7fa; color: var(--dark); font-weight: 700; font-size: 14px; }
+    .join .code { margin-top: 24px; padding: 16px; border-radius: 16px; background: #f0f7ff; }
+    .join .code strong { display: block; font-size: 28px; letter-spacing: 4px; color: var(--dark); margin-top: 4px; }
+    .join .steps { text-align: left; margin-top: 20px; font-size: 14px; }
+    .join .steps li { margin-bottom: 6px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="join">
+    <img src="/images/app-icon-180.png" alt="Master Touch" width="72" height="72" />
+    <div class="join-card">
+      <p class="club" id="club" hidden></p>
+      <h1 id="title">Join your team</h1>
+      <p id="subtitle">Track your touches, climb the team leaderboard, and let your coach see your training.</p>
+
+      <a class="btn" id="open" href="mastertouch://">Open in Master Touch</a>
+      <div class="stores">
+        <a class="store" href="https://apps.apple.com/us/app/master-touch-soccer-training/id6755975051">App Store</a>
+        <a class="store" href="https://play.google.com/store/apps/details?id=com.timmparsons.mastertouch">Google Play</a>
+      </div>
+
+      <div class="code" id="codeBox" hidden>
+        <p>Your team code</p>
+        <strong id="code"></strong>
+      </div>
+      <ol class="steps">
+        <li>Download Master Touch.</li>
+        <li>Open this link again, or tap <b>Have a team code?</b> when you create your account.</li>
+      </ol>
+    </div>
+  </main>
+
+  <script>
+    const SUPABASE_URL = 'https://zlfrydgrxtozidcbuevs.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_emFzKrsy6lBvkyVnhZb5Yg_0ybY-xtV';
+    const $ = (id) => document.getElementById(id);
+
+    // /join/CODE (served by _redirects) or /join/?code=CODE
+    const fromPath = location.pathname.match(/\/join\/([A-Za-z0-9]{4,12})/);
+    const raw = fromPath ? fromPath[1] : new URLSearchParams(location.search).get('code');
+    const code = raw && /^[A-Za-z0-9]{4,12}$/.test(raw) ? raw.toUpperCase() : null;
+
+    async function rest(path) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+      });
+      return res.ok ? res.json() : [];
+    }
+
+    async function init() {
+      if (!code) return;
+      $('open').href = `mastertouch://join/${code}`;
+      $('code').textContent = code;
+      $('codeBox').hidden = false;
+
+      try {
+        const teams = await rest(`teams?select=name,clubs(name)&code=ilike.${code}&limit=1`);
+        if (teams[0]) {
+          $('title').textContent = `Join ${teams[0].name}`;
+          if (teams[0].clubs?.name) {
+            $('club').textContent = teams[0].clubs.name;
+            $('club').hidden = false;
+          }
+          return;
+        }
+        const clubs = await rest(`clubs?select=name&join_code=ilike.${code}&limit=1`);
+        if (clubs[0]) $('title').textContent = `Join ${clubs[0].name}`;
+      } catch {
+        // Keep the generic copy; the code still works in the app
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

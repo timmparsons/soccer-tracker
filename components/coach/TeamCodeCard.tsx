@@ -1,6 +1,7 @@
 import { useAndroidModalKeyboard } from '@/hooks/useAndroidModalKeyboard';
 import { useEndSeason, useStartNewSeason } from '@/hooks/useSeasons';
 import { supabase } from '@/lib/supabase';
+import { inviteShareMessage } from '@/utils/invites';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,7 +64,7 @@ export default function TeamCodeCard({ teamId, userId, onDelete }: TeamCodeCardP
     if (!team?.code) return;
     try {
       await Share.share({
-        message: `Join my team "${team.name}" on Master Touch!\n\nTeam Code: ${team.code}`,
+        message: inviteShareMessage(team.name, team.code),
       });
     } catch {
       // Sharing cancelled

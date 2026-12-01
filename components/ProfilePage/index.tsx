@@ -133,12 +133,31 @@ const ProfilePage = () => {
       if (!clubId) return null;
       const { data: club } = await supabase
         .from('clubs')
-        .select('id, name, join_code, logo_url')
+        .select('id, name, join_code, logo_url, created_by')
         .eq('id', clubId)
         .single();
-      return club as { id: string; name: string; join_code: string; logo_url: string | null } | null;
+      return club as {
+        id: string;
+        name: string;
+        join_code: string;
+        logo_url: string | null;
+        created_by: string | null;
+      } | null;
     },
   });
+
+  // Clubs added by players have no owner; a coach claims one to manage its logo
+  const [claimingClub, setClaimingClub] = useState(false);
+  const handleClaimClub = async () => {
+    if (!teamClub) return;
+    setClaimingClub(true);
+    const { data: claimed, error } = await supabase.rpc('claim_club', { p_club_id: teamClub.id });
+    setClaimingClub(false);
+    if (error || !claimed) {
+      Alert.alert('Could not claim club', 'Someone may already manage it.');
+    }
+    refetchClub();
+  };
 
   const TARGET_PRESETS = [
     { value: 500, label: '500', subtitle: 'Starting out', emoji: '🌱' },
@@ -976,6 +995,20 @@ const ProfilePage = () => {
                     </TouchableOpacity>
                     <Text style={styles.clubCardTitle}>{teamClub.name}</Text>
                   </View>
+                  {!teamClub.created_by && (
+                    <TouchableOpacity
+                      style={styles.claimClubBtn}
+                      onPress={handleClaimClub}
+                      disabled={claimingClub}
+                      activeOpacity={0.8}
+                    >
+                      {claimingClub ? (
+                        <ActivityIndicator size='small' color='#1f89ee' />
+                      ) : (
+                        <Text style={styles.claimClubBtnText}>Claim this club</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
                 </View>
               ) : (
                 <View style={styles.clubSetupCard}>
@@ -3304,6 +3337,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginBottom: 12,
+  },
+  claimClubBtn: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#EEF2FF',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+  },
+  claimClubBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1f89ee',
   },
   clubCardTitle: {
     fontSize: 15,

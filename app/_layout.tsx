@@ -1,4 +1,5 @@
 import { fetchTouchesLeaderboard } from '@/hooks/useLeaderboard';
+import { getPendingInvite, savePendingInvite } from '@/lib/invites';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { Asset } from 'expo-asset';
 import Constants from 'expo-constants';
@@ -10,6 +11,8 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { initMetaSdk } from '@/lib/metaEvents';
+import { parseInviteCode } from '@/utils/invites';
+import * as Linking from 'expo-linking';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus, Platform, StatusBar } from 'react-native';
 import Purchases, { LOG_LEVEL } from 'react-native-purchases';
@@ -66,10 +69,16 @@ export default function RootLayout() {
   useEffect(() => {
     const init = async () => {
       try {
-        const [sessionResult, seen] = await Promise.all([
+        const [sessionResult, seen, initialUrl] = await Promise.all([
           supabase.auth.getSession(),
           AsyncStorage.getItem('hasSeenIntro'),
+          Linking.getInitialURL(),
         ]);
+
+        // Opened from a team invite link (see app/+native-intent.tsx)
+        const linkCode = initialUrl?.includes('join/') ? parseInviteCode(initialUrl) : null;
+        if (linkCode) await savePendingInvite(linkCode);
+        const pendingCode = linkCode ?? (await getPendingInvite());
 
         if (sessionResult.error) {
           await supabase.auth.signOut();
@@ -94,7 +103,7 @@ export default function RootLayout() {
         setHasSeenIntro(seenIntro);
 
         if (!sess) {
-          setTargetRoute(seenIntro ? '/(auth)' : '/(onboarding)');
+          setTargetRoute(seenIntro && !pendingCode ? '/(auth)' : '/(onboarding)');
           return;
         }
 
@@ -138,9 +147,11 @@ export default function RootLayout() {
           }
 
           setTargetRoute(
-            profile?.onboarding_completed === true
-              ? '/(tabs)'
-              : '/(onboarding)',
+            profile?.onboarding_completed !== true
+              ? '/(onboarding)'
+              : pendingCode
+                ? `/join/${pendingCode}`
+                : '/(tabs)',
           );
           if (profile?.onboarding_completed === true) {
             setupNotifications(sess.user.id);
@@ -241,7 +252,8 @@ export default function RootLayout() {
       if (Platform.OS !== 'web') {
         await Purchases.logIn(sess.user.id);
       }
-      router.replace('/(tabs)');
+      const pendingCode = await getPendingInvite();
+      router.replace(pendingCode ? `/join/${pendingCode}` : '/(tabs)');
       setupNotifications(sess.user.id);
     } catch {
       router.replace('/(tabs)');
@@ -257,6 +269,8 @@ export default function RootLayout() {
     const rootSegment = segments[0];
     const inAuthGroup = rootSegment === '(auth)';
     const inOnboardingGroup = rootSegment === '(onboarding)';
+    // The join screen sends signed-out users to sign-up itself, keeping the code
+    const inJoin = (rootSegment as string) === 'join';
 
     if (isPasswordRecovery) {
       const currentPath = segments.join('/');
@@ -274,7 +288,7 @@ export default function RootLayout() {
     }
 
     // User signed out — send back to auth (onboarding users without a session are allowed to stay)
-    if (!session && !inAuthGroup && !inOnboardingGroup) {
+    if (!session && !inAuthGroup && !inOnboardingGroup && !inJoin) {
       router.replace('/(auth)');
     }
   }, [session, segments, loading, minTimeDone, isPasswordRecovery]);
@@ -341,6 +355,7 @@ export default function RootLayout() {
           <Stack.Screen name='(onboarding)' options={{ animation: 'none' }} />
           <Stack.Screen name='(tabs)' options={{ animation: 'none' }} />
           <Stack.Screen name='minigames' />
+          <Stack.Screen name='join/[code]' options={{ gestureEnabled: false }} />
           <Stack.Screen
             name='(modals)/paywall'
             options={{ presentation: 'modal' }}

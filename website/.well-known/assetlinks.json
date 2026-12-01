@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.timmparsons.mastertouch",
+      "sha256_cert_fingerprints": ["5D:1C:E2:2F:8C:0C:EE:06:3C:F4:ED:D5:12:0D:3B:D4:0D:E2:3E:A3:FE:01:E7:F2:DC:34:7D:24:B2:3B:1C:8A"]
+    }
+  }
+]

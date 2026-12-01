@@ -2,13 +2,21 @@ import { ClubResult, useClubSearch } from '@/hooks/useClubSearch';
 import { useCreateClub } from '@/hooks/useCreateClub';
 import { notifyCoachOfJoin } from '@/hooks/useJoinTeam';
 import { TeamResult, useTeamSearch } from '@/hooks/useTeamSearch';
+import {
+  clearPendingInvite,
+  getPendingInvite,
+  InviteTarget,
+  lookupInviteCode,
+} from '@/lib/invites';
 import { logSignupComplete } from '@/lib/metaEvents';
 import { supabase } from '@/lib/supabase';
+import { createTeamWithCode } from '@/lib/teams';
+import { parseInviteCode } from '@/utils/invites';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -26,7 +34,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 // TYPES & CONSTANTS
 
-type AccountFor = 'self' | 'child';
+type AccountFor = 'self' | 'child' | 'coach';
 
 // id is null for a club the user typed in that doesn't exist yet. It's created
 // after sign-up, since adding a club needs a session.
@@ -42,6 +50,10 @@ interface OnboardingData {
   state: string;
   club: ClubChoice | null;
   team: TeamResult | null;
+  // Coaches name a new team instead of picking an existing one
+  teamName: string;
+  // Set when they arrived from an invite link or typed a team code
+  invite: InviteTarget | null;
 }
 
 const PLAYER_STEPS = [
@@ -82,7 +94,24 @@ export default function OnboardingScreen() {
     state: '',
     club: null,
     team: null,
+    teamName: '',
+    invite: null,
   });
+
+  // Opened from an invite link: fill in the team and go straight to sign-up
+  useEffect(() => {
+    (async () => {
+      const code = await getPendingInvite();
+      if (!code) return;
+      const invite = await lookupInviteCode(code);
+      if (!invite) {
+        await clearPendingInvite();
+        return;
+      }
+      setData((d) => ({ ...d, invite, club: invite.club, team: invite.team }));
+      setStepIndex(SIGNUP_INDEX);
+    })();
+  }, []);
 
   const steps: readonly Step[] = PLAYER_STEPS;
   const currentStep = steps[stepIndex] as Step;
@@ -101,7 +130,9 @@ export default function OnboardingScreen() {
           <AccountForScreen
             onSelect={(accountFor) => {
               setData((d) => ({ ...d, accountFor }));
-              goNext();
+              // The player pitch and training reminders don't apply to coaches
+              if (accountFor === 'coach') skipToSignup();
+              else goNext();
             }}
           />
         );
@@ -114,7 +145,11 @@ export default function OnboardingScreen() {
           <CreateAccountScreen
             data={data}
             onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
-            onDone={() => router.replace('/(tabs)')}
+            onDone={(newTeamId) =>
+              newTeamId
+                ? router.replace({ pathname: '/(modals)/invite-players', params: { teamId: newTeamId } })
+                : router.replace('/(tabs)')
+            }
           />
         );
       default:
@@ -278,6 +313,18 @@ function AccountForScreen({
             <Text style={s.personaSub}>I'm setting this up for them</Text>
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={s.coachCard}
+          onPress={() => onSelect('coach')}
+          activeOpacity={0.8}
+        >
+          <Ionicons name='clipboard-outline' size={28} color='#1f89ee' />
+          <View style={s.optionText}>
+            <Text style={s.personaLabel}>{"I'm a coach"}</Text>
+            <Text style={s.coachCardSub}>Set up my team and invite my players</Text>
+          </View>
+          <Ionicons name='chevron-forward' size={20} color='#B0BEC5' />
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -401,7 +448,7 @@ function CreateAccountScreen({
 }: {
   data: OnboardingData;
   onChange: (patch: Partial<OnboardingData>) => void;
-  onDone: () => void;
+  onDone: (newTeamId?: string) => void;
 }) {
   const router = useRouter();
   const createClub = useCreateClub();
@@ -409,7 +456,31 @@ function CreateAccountScreen({
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<'club' | 'team' | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [checkingCode, setCheckingCode] = useState(false);
   const isChild = data.accountFor === 'child';
+  const isCoach = data.accountFor === 'coach';
+
+  const handleApplyCode = async () => {
+    const code = parseInviteCode(codeInput);
+    if (!code) {
+      setCodeError('Enter the code from your coach');
+      return;
+    }
+    setCheckingCode(true);
+    const invite = await lookupInviteCode(code);
+    setCheckingCode(false);
+    if (!invite) {
+      setCodeError("That code didn't match a team. Check it with your coach.");
+      return;
+    }
+    onChange({ invite, club: invite.club, team: invite.team });
+    setCodeOpen(false);
+    setCodeInput('');
+    setCodeError(null);
+  };
 
   const handleCreate = async () => {
     const email = data.email.trim();
@@ -427,6 +498,10 @@ function CreateAccountScreen({
     }
     if (data.password.length < 6) {
       setError('Password must be at least 6 characters');
+      return;
+    }
+    if (isCoach && !data.teamName.trim()) {
+      setError('Enter your team name');
       return;
     }
     setError(null);
@@ -450,8 +525,11 @@ function CreateAccountScreen({
             return;
           }
           // An existing account, not a new signup — don't save this form over
-          // their profile (name, club_id, team_id, etc.).
-          onDone();
+          // their profile (name, club_id, team_id, etc.). An invite they opened
+          // is still waiting, and the join screen asks before moving teams.
+          const pendingCode = await getPendingInvite();
+          if (pendingCode) router.replace(`/join/${pendingCode}`);
+          else onDone();
           return;
         }
         throw signUpError;
@@ -478,15 +556,30 @@ function CreateAccountScreen({
           name,
           display_name: name,
           parent_name: isChild ? data.parentName.trim() : null,
-          hometown_city: data.city.trim() || null,
-          hometown_state: data.state.trim() || null,
+          hometown_city: isCoach ? null : data.city.trim() || null,
+          hometown_state: isCoach ? null : data.state.trim() || null,
           club_id: clubId,
-          team_id: data.team?.id ?? null,
+          team_id: isCoach ? null : (data.team?.id ?? null),
+          ...(isCoach ? { is_coach: true, role: 'coach' } : {}),
         } as any)
         .eq('id', userId);
       if (profileError) throw profileError;
 
+      if (isCoach) {
+        // A club nobody owns yet (often one a player added) becomes theirs to manage
+        if (clubId) await supabase.rpc('claim_club', { p_club_id: clubId });
+        const team = await createTeamWithCode({
+          name: data.teamName.trim(),
+          coachId: userId,
+          clubId,
+        });
+        await AsyncStorage.setItem('hasSeenIntro', 'true');
+        onDone(team.id);
+        return;
+      }
+
       if (data.team) notifyCoachOfJoin(data.team, userId);
+      await clearPendingInvite();
 
       await supabase.from('user_targets').upsert({
         user_id: userId,
@@ -519,14 +612,30 @@ function CreateAccountScreen({
           />
           <Text style={s.signupTitle}>Create your account</Text>
           <Text style={s.signupSubtitle}>
-            Save your progress and join the leaderboard
+            {isCoach
+              ? 'Set up your team, then invite your players'
+              : 'Save your progress and join the leaderboard'}
           </Text>
         </View>
 
         <View style={s.signupCard}>
-          <Text style={s.signupLabel}>{"Who's training?"}</Text>
+          {data.invite && !isCoach && (
+            <View style={s.inviteBanner}>
+              <Ionicons name='people' size={22} color='#1f89ee' />
+              <View style={s.optionText}>
+                <Text style={s.inviteBannerTitle}>
+                  {`You're joining ${data.invite.team?.name ?? data.invite.club?.name}`}
+                </Text>
+                {data.invite.team?.club_name && (
+                  <Text style={s.optionSub}>{data.invite.team.club_name}</Text>
+                )}
+              </View>
+            </View>
+          )}
+
+          <Text style={s.signupLabel}>{"I'm signing up as"}</Text>
           <View style={s.segmentRow}>
-            {([['self', 'Me'], ['child', 'My child']] as const).map(([value, label]) => {
+            {([['self', 'Player'], ['child', 'Parent'], ['coach', 'Coach']] as const).map(([value, label]) => {
               const active = (data.accountFor ?? 'self') === value;
               return (
                 <TouchableOpacity
@@ -546,7 +655,13 @@ function CreateAccountScreen({
             icon='person-outline'
             value={data.name}
             onChangeText={(name) => onChange({ name })}
-            placeholder={isChild ? 'Shows on the leaderboard' : 'What teammates call you'}
+            placeholder={
+              isChild
+                ? 'Shows on the leaderboard'
+                : isCoach
+                  ? 'What your players call you'
+                  : 'What teammates call you'
+            }
             autoCapitalize='words'
             maxLength={30}
           />
@@ -599,6 +714,7 @@ function CreateAccountScreen({
             </View>
           </View>
 
+          {!isCoach && (
           <View style={s.locationRow}>
             <View style={{ flex: 2 }}>
               <SignupField
@@ -620,24 +736,77 @@ function CreateAccountScreen({
               />
             </View>
           </View>
+          )}
 
           <PickerField
             label='Club'
             icon='shield-outline'
             value={data.club?.name ?? null}
-            placeholder='Find your club (optional)'
+            placeholder={isCoach ? 'Find or add your club' : 'Find your club (optional)'}
             onPress={() => setPicker('club')}
-            onClear={() => onChange({ club: null })}
+            onClear={() => onChange({ club: null, invite: null })}
           />
 
-          <PickerField
-            label='Team'
-            icon='people-outline'
-            value={data.team?.name ?? null}
-            placeholder='Find your team (optional)'
-            onPress={() => setPicker('team')}
-            onClear={() => onChange({ team: null })}
-          />
+          {isCoach ? (
+            <SignupField
+              label='Team name'
+              icon='people-outline'
+              value={data.teamName}
+              onChangeText={(teamName) => onChange({ teamName })}
+              placeholder='e.g. 2014 Boys Elite'
+              autoCapitalize='words'
+              maxLength={40}
+            />
+          ) : (
+            <>
+              <PickerField
+                label='Team'
+                icon='people-outline'
+                value={data.team?.name ?? null}
+                placeholder='Find your team (optional)'
+                onPress={() => setPicker('team')}
+                onClear={() => onChange({ team: null, invite: null })}
+              />
+              {codeOpen ? (
+                <View style={s.signupField}>
+                  <View style={s.signupInputRow}>
+                    <Ionicons name='key-outline' size={20} color='#78909C' />
+                    <TextInput
+                      style={s.signupInput}
+                      value={codeInput}
+                      onChangeText={(t) => {
+                        setCodeInput(t);
+                        setCodeError(null);
+                      }}
+                      placeholder='Team code'
+                      placeholderTextColor='#B0BEC5'
+                      autoCapitalize='characters'
+                      autoCorrect={false}
+                      autoFocus
+                      returnKeyType='done'
+                      onSubmitEditing={handleApplyCode}
+                    />
+                    {checkingCode ? (
+                      <ActivityIndicator size='small' color='#1f89ee' />
+                    ) : (
+                      <TouchableOpacity onPress={handleApplyCode} hitSlop={8}>
+                        <Text style={s.codeApplyText}>Apply</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  {codeError && <Text style={s.codeErrorText}>{codeError}</Text>}
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={s.codeLink}
+                  onPress={() => setCodeOpen(true)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={s.codeLinkText}>Have a team code?</Text>
+                </TouchableOpacity>
+              )}
+            </>
+          )}
 
           {error && <Text style={s.signupError}>{error}</Text>}
 
@@ -673,7 +842,7 @@ function CreateAccountScreen({
         onSelect={(club) => {
           // A team from a different club no longer fits
           const keepTeam = !!club?.id && data.team?.club_id === club.id;
-          onChange({ club, team: keepTeam ? data.team : null });
+          onChange({ club, team: keepTeam ? data.team : null, invite: keepTeam ? data.invite : null });
           setPicker(null);
         }}
         onClose={() => setPicker(null)}
@@ -682,12 +851,13 @@ function CreateAccountScreen({
       <TeamPickerModal
         visible={picker === 'team'}
         clubId={data.club?.id ?? null}
+        clubName={data.club?.name ?? null}
         selectedId={data.team?.id ?? null}
         onSelect={(team) => {
           // Picking a team fills in its club when none was chosen
           const club =
             data.club ?? (team.club_id && team.club_name ? { id: team.club_id, name: team.club_name } : null);
-          onChange({ team, club });
+          onChange({ team, club, invite: null });
           setPicker(null);
         }}
         onClose={() => setPicker(null)}
@@ -858,8 +1028,10 @@ function ClubPickerModal({
         <Text style={s.clubSearchEmpty}>{`No clubs found for "${trimmedQuery}"`}</Text>
       )}
 
-      {trimmedQuery.length === 0 && results.length > 0 && (
-        <Text style={s.clubSearchSectionLabel}>Clubs to check out</Text>
+      {results.length > 0 && (
+        <Text style={s.clubSearchSectionLabel}>
+          {trimmedQuery.length === 0 ? 'Popular clubs' : 'Matching clubs'}
+        </Text>
       )}
 
       {results.map((club) => (
@@ -874,11 +1046,16 @@ function ClubPickerModal({
           ) : (
             <Ionicons name='shield-outline' size={22} color='#1f89ee' />
           )}
-          <Text
-            style={[s.optionLabel, { flex: 1 }, isSelected(club) && s.optionLabelSelected]}
-          >
-            {club.name}
-          </Text>
+          <View style={s.optionText}>
+            <Text style={[s.optionLabel, isSelected(club) && s.optionLabelSelected]}>
+              {club.name}
+            </Text>
+            {!!club.player_count && (
+              <Text style={s.optionSub}>
+                {`${club.player_count} player${club.player_count === 1 ? '' : 's'}`}
+              </Text>
+            )}
+          </View>
           {isSelected(club) && (
             <Ionicons name='checkmark-circle' size={22} color='#1f89ee' />
           )}
@@ -894,7 +1071,11 @@ function ClubPickerModal({
           <Ionicons name='add-circle' size={22} color='#1f89ee' />
           <View style={s.optionText}>
             <Text style={s.optionLabel}>{`Add "${trimmedQuery}"`}</Text>
-            <Text style={s.optionSub}>Not listed? Add your club so teammates can find it</Text>
+            <Text style={s.optionSub}>
+              {results.length > 0
+                ? 'Only if your club isn\'t one of the above, so teammates don\'t end up split across two'
+                : 'Not listed? Add your club so teammates can find it'}
+            </Text>
           </View>
         </TouchableOpacity>
       )}
@@ -905,18 +1086,21 @@ function ClubPickerModal({
 function TeamPickerModal({
   visible,
   clubId,
+  clubName,
   selectedId,
   onSelect,
   onClose,
 }: {
   visible: boolean;
   clubId: string | null;
+  clubName: string | null;
   selectedId: string | null;
   onSelect: (team: TeamResult) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const { data: results = [], isFetching } = useTeamSearch(query, clubId);
+  const browsing = query.trim().length === 0;
 
   return (
     <PickerModal
@@ -933,8 +1117,24 @@ function TeamPickerModal({
         <Text style={s.clubSearchEmpty}>{`No teams found for "${query.trim()}"`}</Text>
       )}
 
-      {query.trim().length === 0 && results.length > 0 && (
+      {browsing && results.length > 0 && (
         <Text style={s.clubSearchSectionLabel}>Teams in your club</Text>
+      )}
+
+      {browsing && clubId && results.length === 0 && !isFetching && (
+        <View style={s.teamEmptyCard}>
+          <Text style={s.teamEmptyTitle}>{`No teams in ${clubName ?? 'your club'} yet`}</Text>
+          <Text style={s.teamEmptyText}>
+            {"Your coach hasn't set one up yet. Skip this for now and you'll still be on the club leaderboard. Join your team from Home once it's ready."}
+          </Text>
+          <TouchableOpacity style={s.teamEmptyBtn} onPress={onClose} activeOpacity={0.85}>
+            <Text style={s.teamEmptyBtnText}>Skip for now</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {browsing && !clubId && (
+        <Text style={s.clubSearchEmpty}>{"Search by your team's name"}</Text>
       )}
 
       {results.map((team) => (
@@ -1317,6 +1517,22 @@ const s = StyleSheet.create({
     color: '#78909C',
     textAlign: 'center',
   },
+  coachCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: '#FFF',
+    borderRadius: 20,
+    padding: 20,
+    marginTop: 14,
+    borderWidth: 1.5,
+    borderColor: '#E5E7EB',
+  },
+  coachCardSub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#78909C',
+  },
 
   // NAME SCREEN
   nameInput: {
@@ -1662,6 +1878,73 @@ const s = StyleSheet.create({
   },
   addClubRow: {
     borderStyle: 'dashed',
+  },
+  teamEmptyCard: {
+    backgroundColor: '#F5F7FA',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  teamEmptyTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#1a1a2e',
+    textAlign: 'center',
+  },
+  teamEmptyText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#78909C',
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  teamEmptyBtn: {
+    marginTop: 8,
+    backgroundColor: '#1f89ee',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+  },
+  teamEmptyBtnText: {
+    color: '#FFF',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  inviteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#EEF6FF',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+  },
+  inviteBannerTitle: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#1a1a2e',
+  },
+  codeLink: {
+    alignSelf: 'flex-start',
+    marginTop: -4,
+    marginBottom: 16,
+  },
+  codeLinkText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1f89ee',
+  },
+  codeApplyText: {
+    fontSize: 15,
+    fontWeight: '900',
+    color: '#1f89ee',
+  },
+  codeErrorText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E53935',
+    marginTop: 6,
   },
 
   // CREATE ACCOUNT

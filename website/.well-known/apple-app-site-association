@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["QG2DS4BYLL.com.timmparsons.mastertouch"],
+        "components": [{ "/": "/join/*" }]
+      }
+    ]
+  }
+}

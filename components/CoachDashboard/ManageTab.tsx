@@ -4,6 +4,7 @@ import { useCoachTeams, type CoachTeam } from '@/hooks/useCoachTeams';
 import { useEndSeason, useStartNewSeason } from '@/hooks/useSeasons';
 import { useUser } from '@/hooks/useUser';
 import { supabase } from '@/lib/supabase';
+import { inviteShareMessage } from '@/utils/invites';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
@@ -58,6 +59,7 @@ function TeamCardItem({
   onArchived,
 }: TeamCardItemProps) {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { mutateAsync: startNewSeason, isPending: startingNewSeason } = useStartNewSeason();
   const { mutateAsync: endSeason, isPending: endingSeason } = useEndSeason();
@@ -92,7 +94,7 @@ function TeamCardItem({
   const handleShareCode = async () => {
     try {
       await Share.share({
-        message: `Join my team "${team.name}" on Master Touch!\n\nTeam Code: ${team.code}`,
+        message: inviteShareMessage(team.name, team.code),
       });
     } catch {
       // user cancelled
@@ -296,6 +298,15 @@ function TeamCardItem({
             <TouchableOpacity style={styles.codeBtn} onPress={handleShareCode}>
               <Ionicons name="share-outline" size={15} color="#1f89ee" />
               <Text style={styles.codeBtnText}>Share</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.codeBtn, styles.inviteBtn]}
+              onPress={() =>
+                router.push({ pathname: '/(modals)/invite-players', params: { teamId: team.id } })
+              }
+            >
+              <Ionicons name="mail-outline" size={15} color="#FFF" />
+              <Text style={[styles.codeBtnText, styles.inviteBtnText]}>Invite</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -720,6 +731,12 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#1f89ee',
+  },
+  inviteBtn: {
+    backgroundColor: '#1f89ee',
+  },
+  inviteBtnText: {
+    color: '#FFF',
   },
 
   // Expand toggle

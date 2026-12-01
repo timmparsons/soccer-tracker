@@ -9,6 +9,7 @@ type UpdateProfileInput = {
   bio?: string | null;
   role?: 'player' | 'coach';
   team_id?: string | null;
+  club_id?: string | null;
   avatar_url?: string | null;
   show_on_global_leaderboard?: boolean;
   hometown_city?: string | null;

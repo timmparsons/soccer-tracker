@@ -1,4 +1,5 @@
 import { useProfile } from '@/hooks/useProfile';
+import { createTeamWithCode } from '@/lib/teams';
 import { useUser } from '@/hooks/useUser';
 import { supabase } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
@@ -88,15 +89,6 @@ export default function CreateTeam() {
     }
   };
 
-  const generateTeamCode = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let code = '';
-    for (let i = 0; i < 8; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return code;
-  };
-
   const handleCreateTeam = async () => {
     if (!teamName.trim()) {
       Alert.alert('Team Name Required', 'Please enter a team name');
@@ -109,35 +101,11 @@ export default function CreateTeam() {
 
     setLoading(true);
     try {
-      let teamCode = generateTeamCode();
-      let attempts = 0;
-      let isUnique = false;
-
-      while (!isUnique && attempts < 10) {
-        const { data: existing, error } = await supabase
-          .from('teams')
-          .select('id')
-          .ilike('code', teamCode);
-        if (error || !existing || existing.length === 0) {
-          isUnique = true;
-        } else {
-          teamCode = generateTeamCode();
-          attempts++;
-        }
-      }
-
-      const { data: team, error: teamError } = await supabase
-        .from('teams')
-        .insert({
-          name: teamName.trim(),
-          code: teamCode,
-          coach_id: user.id,
-          club_id: (profile as any)?.club_id ?? null,
-        })
-        .select()
-        .single();
-
-      if (teamError || !team) throw teamError ?? new Error('Team was not created');
+      const team = await createTeamWithCode({
+        name: teamName.trim(),
+        coachId: user.id,
+        clubId: (profile as any)?.club_id ?? null,
+      });
 
       const logoUrl = await uploadLogo(team.id);
       if (logoUrl) {
@@ -145,18 +113,19 @@ export default function CreateTeam() {
       }
 
       queryClient.invalidateQueries({ queryKey: ['coach-teams', user.id] });
-
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({ team_id: team.id })
-        .eq('id', user.id);
-      if (profileError) throw profileError;
       await refetchProfile();
 
       Alert.alert(
         'Team Created!',
-        `Team: ${teamName}\nCode: ${teamCode}\n\nShare this code with players so they can join!`,
-        [{ text: 'Done', onPress: () => router.replace('/') }],
+        `Team: ${teamName}\nCode: ${team.code}\n\nInvite your players by email, or share the code with them.`,
+        [
+          { text: 'Later', onPress: () => router.replace('/') },
+          {
+            text: 'Invite Players',
+            onPress: () =>
+              router.replace({ pathname: '/(modals)/invite-players', params: { teamId: team.id } }),
+          },
+        ],
       );
     } catch (error: any) {
       Alert.alert('Error', error.message || 'Failed to create team');

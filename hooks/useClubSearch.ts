@@ -5,24 +5,21 @@ export interface ClubResult {
   id: string;
   name: string;
   logo_url: string | null;
+  player_count?: number;
 }
 
-// With no query, returns a short list of clubs to browse for ideas rather than
-// leaving the search box empty. Once the user types 2+ chars, it filters by name.
+// With no query, returns the clubs with the most players to browse. Once the
+// user types, returns name matches plus near-misses (see search_clubs) so a
+// slightly different spelling surfaces the existing club instead of a duplicate.
 export function useClubSearch(query: string) {
   const trimmed = query.trim();
-  const browsing = trimmed.length === 0;
 
   return useQuery({
     queryKey: ['club-search', trimmed],
     staleTime: 30 * 1000,
     queryFn: async (): Promise<ClubResult[]> => {
-      let request = supabase.from('clubs').select('id, name, logo_url');
-      request = browsing
-        ? request.order('created_at', { ascending: false }).limit(8)
-        : request.ilike('name', `%${trimmed}%`).limit(10);
-      const { data } = await request;
-      return data ?? [];
+      const { data } = await supabase.rpc('search_clubs', { q: trimmed });
+      return (data ?? []) as ClubResult[];
     },
   });
 }
