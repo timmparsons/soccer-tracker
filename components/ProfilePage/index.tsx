@@ -1266,13 +1266,15 @@ const ProfilePage = () => {
                 {/* Team Buttons (if no team) */}
                 {!profile?.team_id && (
                   <View style={styles.teamButtonsContainer}>
-                    <TouchableOpacity
-                      style={styles.joinTeamButton}
-                      onPress={handleJoinTeam}
-                    >
-                      <Ionicons name='people' size={24} color='#FFF' />
-                      <Text style={styles.joinTeamButtonText}>Join a Team</Text>
-                    </TouchableOpacity>
+                    {!profile?.is_coach && (
+                      <TouchableOpacity
+                        style={styles.joinTeamButton}
+                        onPress={handleJoinTeam}
+                      >
+                        <Ionicons name='people' size={24} color='#FFF' />
+                        <Text style={styles.joinTeamButtonText}>Join a Team</Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={styles.createTeamButton}
                       onPress={() => {

@@ -527,6 +527,42 @@ function CreateAccountScreen({
           // An existing account, not a new signup — don't save this form over
           // their profile (name, club_id, team_id, etc.). An invite they opened
           // is still waiting, and the join screen asks before moving teams.
+          // A coach with no team yet still gets the team they just named.
+          if (isCoach) {
+            const { data: signedIn } = await supabase.auth.getUser();
+            const existingId = signedIn.user?.id;
+            const { count } = await supabase
+              .from('teams')
+              .select('id', { count: 'exact', head: true })
+              .eq('coach_id', existingId ?? '');
+            if (existingId && !count) {
+              let clubId = data.club?.id ?? null;
+              if (data.club && !data.club.id) {
+                clubId = await createClub
+                  .mutateAsync(data.club.name)
+                  .then((club) => club.id)
+                  .catch(() => null);
+              }
+              await supabase
+                .from('profiles')
+                .update({
+                  onboarding_completed: true,
+                  is_coach: true,
+                  role: 'coach',
+                  ...(clubId ? { club_id: clubId } : {}),
+                } as any)
+                .eq('id', existingId);
+              if (clubId) await supabase.rpc('claim_club', { p_club_id: clubId });
+              const team = await createTeamWithCode({
+                name: data.teamName.trim(),
+                coachId: existingId,
+                clubId,
+              });
+              await AsyncStorage.setItem('hasSeenIntro', 'true');
+              onDone(team.id);
+              return;
+            }
+          }
           const pendingCode = await getPendingInvite();
           if (pendingCode) router.replace(`/join/${pendingCode}`);
           else onDone();

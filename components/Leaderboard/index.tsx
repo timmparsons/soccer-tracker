@@ -63,6 +63,12 @@ const Leaderboard = ({ hideHeader = false }: { hideHeader?: boolean }) => {
 
   const effectiveTeamId = profile?.team_id ?? undefined;
   const clubId = profile?.club_id ?? undefined;
+
+  // No team means an empty team board, so open on one that has people on it
+  useEffect(() => {
+    if (!profile || profile.team_id) return;
+    setTouchesScope((s) => (s === 'team' ? (profile.club_id ? 'club' : 'global') : s));
+  }, [profile]);
   const activeTeamData = coachTeams.find((t) => t.id === effectiveTeamId);
   const seasonStartDate =
     activeTeamData?.season_start_date ?? team?.season_start_date ?? null;
@@ -303,12 +309,23 @@ const Leaderboard = ({ hideHeader = false }: { hideHeader?: boolean }) => {
           />
         }
       >
-        {!effectiveTeamId ? (
+        {!effectiveTeamId && (activeView === 'juggling' || touchesScope === 'team') ? (
           <View style={styles.emptyState}>
             <Text style={styles.emptyStateTitle}>No Team Yet</Text>
             <Text style={styles.emptyStateText}>
-              Join a team to see how you stack up against your teammates.
+              {profile?.is_coach
+                ? 'Create your team to see your players here. Club and Global boards are open now.'
+                : 'Join a team to see how you stack up against your teammates.'}
             </Text>
+            {profile?.is_coach && (
+              <TouchableOpacity
+                style={styles.emptyStateButton}
+                onPress={() => router.push('/(modals)/create-team')}
+                activeOpacity={0.85}
+              >
+                <Text style={styles.emptyStateButtonText}>Create Team</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : activeView === 'touches' && touchesScope === 'club' && !clubId ? (
           <View style={styles.emptyState}>
@@ -454,5 +471,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
     fontWeight: '500',
+  },
+  emptyStateButton: {
+    marginTop: 20,
+    backgroundColor: '#1f89ee',
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 28,
+  },
+  emptyStateButtonText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '900',
   },
 });
