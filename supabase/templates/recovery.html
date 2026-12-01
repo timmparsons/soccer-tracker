@@ -1,0 +1,14 @@
+<!-- Paste into Supabase → Authentication → Emails → Reset Password. Subject: "Your Master Touch reset code" -->
+<!-- The code is the main path (typed into the app). The button is a fallback that works in any browser, on any device. -->
+<div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1a1a2e;">
+  <img src="https://mastertouch.app/images/app-icon-180.png" width="56" height="56" alt="Master Touch" style="border-radius: 14px; display: block; margin: 0 0 16px;" />
+  <h1 style="font-size: 22px; font-weight: 900; margin: 0 0 12px;">Reset your Master Touch password</h1>
+  <p style="font-size: 16px; line-height: 1.5; margin: 0;">Type this code into the app to choose a new password:</p>
+  <p style="font-size: 34px; font-weight: 900; letter-spacing: 8px; color: #1a1a2e; background: #f4f8fc; border-radius: 16px; padding: 16px; text-align: center; margin: 16px 0 24px;">{{ .Token }}</p>
+  <p style="font-size: 15px; line-height: 1.5; margin: 0;">Not near the app? Set it in your browser instead:</p>
+  <p style="margin: 16px 0 24px;">
+    <a href="{{ .SiteURL }}/auth/reset/?token_hash={{ .TokenHash }}"
+       style="display: inline-block; background: #1f89ee; color: #fff; text-decoration: none; font-weight: 700; padding: 14px 24px; border-radius: 14px;">Set a new password</a>
+  </p>
+  <p style="font-size: 13px; color: #78909C; line-height: 1.5;">Expires in an hour. Didn't ask for this? Ignore it, and your password stays the same.</p>
+</div>

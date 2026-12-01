@@ -46,26 +46,6 @@ export default function Auth() {
     }
   };
 
-  const resetPassword = async () => {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      Alert.alert('Enter Email', 'Please enter your email address first');
-      return;
-    }
-    try {
-      setLoading(true);
-      const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
-        redirectTo: 'mastertouch://',
-      });
-      if (error) throw error;
-      Alert.alert('Check Your Email', 'Password reset link has been sent.');
-    } catch (err: any) {
-      Alert.alert('Error', err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleCreateAccount = async () => {
     await AsyncStorage.removeItem('hasSeenIntro');
     router.replace('/(onboarding)');
@@ -159,7 +139,12 @@ export default function Auth() {
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={resetPassword}
+              onPress={() =>
+                router.push({
+                  pathname: '/(auth)/forgot-password',
+                  params: { email: email.trim() },
+                })
+              }
               style={styles.forgotButton}
               disabled={loading}
             >

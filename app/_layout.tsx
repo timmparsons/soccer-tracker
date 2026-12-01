@@ -7,7 +7,6 @@ import { supabase } from '@/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Session } from '@supabase/supabase-js';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import * as Linking from 'expo-linking';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { initMetaSdk } from '@/lib/metaEvents';
@@ -41,7 +40,6 @@ export default function RootLayout() {
   const [targetRoute, setTargetRoute] = useState<string>('/(auth)');
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
   const [hasSeenIntro, setHasSeenIntro] = useState(false);
-  const recoveryRef = useRef(false);
   const navigatingRef = useRef(false);
 
   const segments = useSegments();
@@ -66,51 +64,8 @@ export default function RootLayout() {
 
   // 🔐 Load session, fetch profile, determine target route
   useEffect(() => {
-    const handleRecoveryUrl = async (url: string) => {
-      if (!url.includes('reset-password') && !url.includes('type=recovery'))
-        return;
-
-      recoveryRef.current = true;
-      setIsPasswordRecovery(true);
-
-      const queryPart = url.split('?')[1]?.split('#')[0] ?? '';
-      const params = new URLSearchParams(queryPart);
-      const code = params.get('code');
-      if (code) {
-        try {
-          await supabase.auth.exchangeCodeForSession(code);
-        } catch (e) {
-          console.error('Error exchanging recovery code:', e);
-        }
-        return;
-      }
-
-      const fragment = url.split('#')[1] ?? '';
-      const hashParams = new URLSearchParams(fragment);
-      const accessToken = hashParams.get('access_token');
-      const refreshToken = hashParams.get('refresh_token');
-      if (accessToken && refreshToken) {
-        try {
-          await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-        } catch (e) {
-          console.error('Error setting recovery session:', e);
-        }
-      }
-    };
-
     const init = async () => {
       try {
-        const initialUrl = await Linking.getInitialURL();
-        if (initialUrl) await handleRecoveryUrl(initialUrl);
-
-        if (recoveryRef.current) {
-          setTargetRoute('/(auth)/reset-password');
-          return;
-        }
-
         const [sessionResult, seen] = await Promise.all([
           supabase.auth.getSession(),
           AsyncStorage.getItem('hasSeenIntro'),
@@ -211,20 +166,14 @@ export default function RootLayout() {
 
     init();
 
-    const urlSub = Linking.addEventListener('url', ({ url }) =>
-      handleRecoveryUrl(url),
-    );
-
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
-        recoveryRef.current = true;
         setIsPasswordRecovery(true);
         setSession(session);
         return;
       }
 
       if (event === 'USER_UPDATED') {
-        recoveryRef.current = false;
         setIsPasswordRecovery(false);
         setSession(session);
         return;
@@ -240,7 +189,6 @@ export default function RootLayout() {
 
     return () => {
       sub.subscription.unsubscribe();
-      urlSub.remove();
     };
   }, []);
 

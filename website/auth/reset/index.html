@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Reset Password | Master Touch</title>
+  <link rel="icon" type="image/png" href="/images/app-icon-180.png" />
+  <link rel="stylesheet" href="/css/style.css?v=3" />
+  <style>
+    .reset { max-width: 420px; margin: 56px auto; padding: 0 20px; }
+    .reset-card { background: #fff; border: 1px solid #e8eef4; border-radius: 24px; padding: 28px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06); }
+    .reset img { border-radius: 16px; display: block; margin: 0 auto 16px; }
+    .reset h1 { font-size: 26px; font-weight: 900; text-align: center; margin-bottom: 8px; }
+    .reset p { color: var(--muted); font-weight: 600; text-align: center; }
+    .reset label { display: block; font-size: 14px; font-weight: 700; margin: 20px 0 8px; color: var(--dark); }
+    .reset input { width: 100%; font: inherit; font-size: 16px; font-weight: 600; padding: 14px 16px; border: 2px solid #e8eaf6; border-radius: 12px; background: #f5f7fa; }
+    .reset input:focus { outline: none; border-color: var(--blue); }
+    .reset .btn { width: 100%; margin-top: 20px; border: 0; cursor: pointer; font: inherit; font-weight: 900; }
+    .reset .btn:disabled { opacity: 0.6; cursor: default; }
+    .reset .error { color: #d32f2f; margin-top: 12px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="reset">
+    <img src="/images/app-icon-180.png" alt="Master Touch" width="72" height="72" />
+    <div class="reset-card">
+      <!-- Verify on submit, not on load: email link scanners open links before the user does and would burn the one-time token. -->
+      <form id="form">
+        <h1>Set a new password</h1>
+        <p>Then sign in to the Master Touch app with it.</p>
+        <label for="password">New password</label>
+        <input id="password" type="password" autocomplete="new-password" minlength="6" required placeholder="At least 6 characters" />
+        <button class="btn" type="submit" id="submit">Save password</button>
+        <p class="error" id="error" role="alert" hidden></p>
+      </form>
+      <div id="done" hidden>
+        <h1>Password updated</h1>
+        <p>Open Master Touch and sign in with your new password.</p>
+      </div>
+      <div id="invalid" hidden>
+        <h1>Link not valid</h1>
+        <p>This link is missing its token. Use the code from your email in the app, or ask for a new email from the sign-in screen.</p>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.76.1/dist/umd/supabase.js"></script>
+  <script>
+    const SUPABASE_URL = 'https://zlfrydgrxtozidcbuevs.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_emFzKrsy6lBvkyVnhZb5Yg_0ybY-xtV';
+
+    const $ = (id) => document.getElementById(id);
+    const tokenHash = new URLSearchParams(location.search).get('token_hash');
+    const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+
+    if (!tokenHash) {
+      $('form').hidden = true;
+      $('invalid').hidden = false;
+    }
+
+    $('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = $('password').value;
+      $('error').hidden = true;
+      $('submit').disabled = true;
+      $('submit').textContent = 'Saving...';
+
+      // The session from verifyOtp only lives in memory, so a retry after a failed
+      // updateUser reuses it rather than trying the already-spent token again.
+      const { data: { session } } = await client.auth.getSession();
+      if (!session) {
+        const { error } = await client.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
+        if (error) return fail('This link has expired or was already used. Ask for a new one from the app.');
+      }
+      const { error } = await client.auth.updateUser({ password });
+      if (error) return fail(error.message);
+
+      await client.auth.signOut({ scope: 'local' });
+      $('form').hidden = true;
+      $('done').hidden = false;
+    });
+
+    function fail(message) {
+      $('error').textContent = message;
+      $('error').hidden = false;
+      $('submit').disabled = false;
+      $('submit').textContent = 'Save password';
+    }
+  </script>
+</body>
+</html>
