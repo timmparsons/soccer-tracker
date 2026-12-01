@@ -1,19 +1,19 @@
-import { useClubSearch } from '@/hooks/useClubSearch';
+import { ClubResult, useClubSearch } from '@/hooks/useClubSearch';
+import { useCreateClub } from '@/hooks/useCreateClub';
 import { notifyCoachOfJoin } from '@/hooks/useJoinTeam';
 import { TeamResult, useTeamSearch } from '@/hooks/useTeamSearch';
-import { useUser } from '@/hooks/useUser';
 import { logSignupComplete } from '@/lib/metaEvents';
 import { supabase } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -28,14 +28,19 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 type AccountFor = 'self' | 'child';
 
+// id is null for a club the user typed in that doesn't exist yet. It's created
+// after sign-up, since adding a club needs a session.
+type ClubChoice = { id: string | null; name: string };
+
 interface OnboardingData {
   accountFor: AccountFor | null;
-  goal: string | null;
   name: string;
+  parentName: string;
   email: string;
   password: string;
-  dailyTarget: number;
-  clubId: string | null;
+  city: string;
+  state: string;
+  club: ClubChoice | null;
   team: TeamResult | null;
 }
 
@@ -43,14 +48,15 @@ const PLAYER_STEPS = [
   'welcome',
   'accountfor',
   'social',
-  'name',
   'notif',
   'signup',
-  'club',
-  'team',
 ] as const;
 
 type Step = (typeof PLAYER_STEPS)[number];
+
+const SIGNUP_INDEX = PLAYER_STEPS.indexOf('signup');
+
+const DEFAULT_DAILY_TARGET = 1000;
 
 const DEMO_PLAYERS = [
   { name: 'Caleb', touches: 42030 },
@@ -65,16 +71,16 @@ const DEMO_PLAYERS = [
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const { data: user } = useUser();
   const [stepIndex, setStepIndex] = useState(0);
   const [data, setData] = useState<OnboardingData>({
     accountFor: null,
-    goal: null,
     name: '',
+    parentName: '',
     email: '',
     password: '',
-    dailyTarget: 1000,
-    clubId: null,
+    city: '',
+    state: '',
+    club: null,
     team: null,
   });
 
@@ -84,40 +90,12 @@ export default function OnboardingScreen() {
 
   const goNext = () => setStepIndex((i) => Math.min(i + 1, totalSteps - 1));
   const goBack = () => setStepIndex((i) => Math.max(i - 1, 0));
-
-  const handleFinish = async () => {
-    // user?.id may not be in the React Query cache yet if called immediately
-    // after signUp, so fall back to a direct session fetch
-    const userId = user?.id ?? (await supabase.auth.getUser()).data.user?.id;
-    if (!userId) return;
-
-    await supabase
-      .from('profiles')
-      .update({
-        onboarding_completed: true,
-        name: data.name || null,
-        display_name: data.name || null,
-        skill_focus: data.goal || null,
-        club_id: data.clubId || data.team?.club_id || null,
-        team_id: data.team?.id ?? null,
-      } as any)
-      .eq('id', userId);
-
-    if (data.team) notifyCoachOfJoin(data.team, userId);
-
-    await supabase.from('user_targets').upsert({
-      user_id: userId,
-      daily_target_touches: data.dailyTarget,
-    });
-
-    await AsyncStorage.setItem('hasSeenIntro', 'true');
-    router.replace('/(tabs)');
-  };
+  const skipToSignup = () => setStepIndex(SIGNUP_INDEX);
 
   const renderStep = () => {
     switch (currentStep) {
       case 'welcome':
-        return <WelcomeScreen onNext={goNext} />;
+        return <WelcomeScreen onNext={goNext} onSkip={skipToSignup} />;
       case 'accountfor':
         return (
           <AccountForScreen
@@ -127,45 +105,16 @@ export default function OnboardingScreen() {
             }}
           />
         );
-      case 'name':
-        return (
-          <NameScreen
-            value={data.name}
-            onChange={(n) => setData((d) => ({ ...d, name: n }))}
-            onNext={goNext}
-            accountFor={data.accountFor}
-          />
-        );
       case 'social':
         return <SocialProofScreen onNext={goNext} />;
       case 'notif':
         return <NotifScreen onNext={goNext} />;
-      case 'club':
-        return (
-          <ClubSearchScreen
-            selectedId={data.clubId}
-            onSelect={(id) => setData((d) => ({ ...d, clubId: id }))}
-            onNext={stepIndex === steps.length - 1 ? handleFinish : goNext}
-          />
-        );
-      case 'team':
-        return (
-          <TeamSearchScreen
-            clubId={data.clubId}
-            selectedId={data.team?.id ?? null}
-            onSelect={(team) => setData((d) => ({ ...d, team }))}
-            onNext={stepIndex === steps.length - 1 ? handleFinish : goNext}
-          />
-        );
       case 'signup':
         return (
-          <SignUpScreen
-            email={data.email}
-            password={data.password}
-            onChangeEmail={(e) => setData((d) => ({ ...d, email: e }))}
-            onChangePassword={(p) => setData((d) => ({ ...d, password: p }))}
-            onNext={stepIndex === steps.length - 1 ? handleFinish : goNext}
-            onExistingAccount={() => router.replace('/(tabs)')}
+          <CreateAccountScreen
+            data={data}
+            onChange={(patch) => setData((d) => ({ ...d, ...patch }))}
+            onDone={() => router.replace('/(tabs)')}
           />
         );
       default:
@@ -173,40 +122,42 @@ export default function OnboardingScreen() {
     }
   };
 
-  const showProgress = currentStep !== 'welcome';
   const showBack = stepIndex > 1;
+  const showSkip = currentStep !== 'signup';
   // "welcome" doesn't count as a numbered step, so subtract it from the total
   const stepLabel = `${stepIndex}/${totalSteps - 1}`;
 
-  if (currentStep === 'welcome' || currentStep === 'processing') {
+  if (currentStep === 'welcome') {
     return renderStep() as React.ReactElement;
   }
 
   return (
     <SafeAreaView style={s.safeArea} edges={['top', 'bottom']}>
-      {showProgress && (
-        <View style={s.header}>
-          {showBack ? (
-            <TouchableOpacity
-              onPress={goBack}
-              style={s.backBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Ionicons name='chevron-back' size={24} color='#1a1a2e' />
-            </TouchableOpacity>
-          ) : (
-            <View style={s.backBtn} />
-          )}
-          <Text style={s.stepLabel}>{stepLabel}</Text>
+      <View style={s.header}>
+        {showBack ? (
           <TouchableOpacity
-            onPress={() => router.replace('/(auth)')}
+            onPress={goBack}
+            style={s.backBtn}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name='chevron-back' size={24} color='#1a1a2e' />
+          </TouchableOpacity>
+        ) : (
+          <View style={s.backBtn} />
+        )}
+        <Text style={s.stepLabel}>{stepLabel}</Text>
+        {showSkip ? (
+          <TouchableOpacity
+            onPress={skipToSignup}
             style={s.skipBtn}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
             <Text style={s.skipBtnText}>Skip</Text>
           </TouchableOpacity>
-        </View>
-      )}
+        ) : (
+          <View style={s.skipBtn} />
+        )}
+      </View>
       {renderStep()}
     </SafeAreaView>
   );
@@ -237,14 +188,13 @@ function PrimaryButton({
 
 // SCREEN 1 — WELCOME
 
-function WelcomeScreen({ onNext }: { onNext: () => void }) {
-  const router = useRouter();
+function WelcomeScreen({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
   return (
     <View style={{ flex: 1, backgroundColor: '#1a1a2e' }}>
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
         <View style={s.welcomeSkipRow}>
           <TouchableOpacity
-            onPress={() => router.replace('/(auth)')}
+            onPress={onSkip}
             style={s.skipBtn}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
@@ -330,62 +280,6 @@ function AccountForScreen({
         </View>
       </View>
     </View>
-  );
-}
-
-// SCREEN 5 (PLAYER) — NAME
-
-function NameScreen({
-  value,
-  onChange,
-  onNext,
-  accountFor,
-}: {
-  value: string;
-  onChange: (n: string) => void;
-  onNext: () => void;
-  accountFor?: AccountFor | null;
-}) {
-  const isChild = accountFor === 'child';
-
-  return (
-    <KeyboardAvoidingView
-      style={s.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={s.screenContent}>
-        <Text style={s.title}>
-          {isChild
-            ? "What's your child's name?"
-            : 'What do your teammates call you?'}
-        </Text>
-        <Text style={s.subtitle}>
-          {isChild
-            ? 'This is what shows on the leaderboard and what Vinnie, our AI coach, will call them.'
-            : 'This shows on the leaderboard.'}
-        </Text>
-        <TextInput
-          style={s.nameInput}
-          value={value}
-          onChangeText={onChange}
-          placeholder={
-            isChild ? "Their name or nickname" : 'Your name or nickname'
-          }
-          placeholderTextColor='#B0BEC5'
-          autoFocus
-          returnKeyType='done'
-          onSubmitEditing={value.trim().length > 0 ? onNext : undefined}
-          maxLength={30}
-        />
-      </View>
-      <View style={s.bottomPad}>
-        <PrimaryButton
-          label={isChild ? 'Continue →' : "That's me →"}
-          onPress={onNext}
-          disabled={value.trim().length === 0}
-        />
-      </View>
-    </KeyboardAvoidingView>
   );
 }
 
@@ -497,59 +391,50 @@ function NotifScreen({ onNext }: { onNext: () => void }) {
   );
 }
 
-// SCREEN 12 (SHARED) — SIGN UP
+// SCREEN — CREATE ACCOUNT
+// Everything needed to start in one place. Skip from any intro step lands here.
 
-interface SignUpScreenProps {
-  email: string;
-  password: string;
-  onChangeEmail: (v: string) => void;
-  onChangePassword: (v: string) => void;
-  onNext: () => void;
-  onExistingAccount: () => void;
-}
-
-function SignUpScreen({
-  email,
-  password,
-  onChangeEmail,
-  onChangePassword,
-  onNext,
-  onExistingAccount,
-}: SignUpScreenProps) {
+function CreateAccountScreen({
+  data,
+  onChange,
+  onDone,
+}: {
+  data: OnboardingData;
+  onChange: (patch: Partial<OnboardingData>) => void;
+  onDone: () => void;
+}) {
   const router = useRouter();
+  const createClub = useCreateClub();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-
-  // The progress header above this screen eats vertical space Sign In doesn't
-  // have to share, so the card doesn't fit above the keyboard on smaller
-  // screens unless we reclaim room by hiding the logo while typing.
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
-    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
+  const [picker, setPicker] = useState<'club' | 'team' | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const isChild = data.accountFor === 'child';
 
   const handleCreate = async () => {
-    if (!email.trim() || !password) {
-      setError('Please enter your email and password');
+    const email = data.email.trim();
+    if (!data.name.trim()) {
+      setError(isChild ? "Enter your child's name" : 'Enter your name');
       return;
     }
-    if (password.length < 6) {
+    if (isChild && !data.parentName.trim()) {
+      setError('Enter your name as the parent');
+      return;
+    }
+    if (!email || !data.password) {
+      setError('Enter your email and a password');
+      return;
+    }
+    if (data.password.length < 6) {
       setError('Password must be at least 6 characters');
       return;
     }
     setError(null);
     setLoading(true);
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password: data.password,
       });
 
       if (signUpError) {
@@ -557,23 +442,59 @@ function SignUpScreen({
         if (msg.includes('already registered') || msg.includes('already been registered') || msg.includes('user already')) {
           // Email exists — try signing in with the same credentials
           const { error: signInError } = await supabase.auth.signInWithPassword({
-            email: email.trim(),
-            password,
+            email,
+            password: data.password,
           });
           if (signInError) {
-            setError('That email is already registered. Please check your password.');
+            setError('That email is already registered. Check your password, or sign in instead.');
             return;
           }
-          // This is an existing account, not a new signup — don't run the rest
-          // of the wizard over it or handleFinish will overwrite their profile
-          // (name, is_coach, club_id, etc.) with this onboarding session's answers.
-          onExistingAccount();
+          // An existing account, not a new signup — don't save this form over
+          // their profile (name, club_id, team_id, etc.).
+          onDone();
           return;
         }
         throw signUpError;
       }
+
+      const userId = signUpData.user?.id;
+      if (!userId) throw new Error('Sign up failed');
       logSignupComplete();
-      onNext();
+
+      let clubId = data.club?.id ?? data.team?.club_id ?? null;
+      if (data.club && !data.club.id) {
+        // Not fatal: the account exists either way, and they can add the club from their profile
+        clubId = await createClub
+          .mutateAsync(data.club.name)
+          .then((club) => club.id)
+          .catch(() => data.team?.club_id ?? null);
+      }
+
+      const name = data.name.trim();
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .update({
+          onboarding_completed: true,
+          name,
+          display_name: name,
+          parent_name: isChild ? data.parentName.trim() : null,
+          hometown_city: data.city.trim() || null,
+          hometown_state: data.state.trim() || null,
+          club_id: clubId,
+          team_id: data.team?.id ?? null,
+        } as any)
+        .eq('id', userId);
+      if (profileError) throw profileError;
+
+      if (data.team) notifyCoachOfJoin(data.team, userId);
+
+      await supabase.from('user_targets').upsert({
+        user_id: userId,
+        daily_target_touches: DEFAULT_DAILY_TARGET,
+      });
+
+      await AsyncStorage.setItem('hasSeenIntro', 'true');
+      onDone();
     } catch (e: any) {
       setError(e.message ?? 'Sign up failed');
     } finally {
@@ -591,36 +512,67 @@ function SignUpScreen({
         keyboardShouldPersistTaps='handled'
         showsVerticalScrollIndicator={false}
       >
-        {!keyboardVisible && (
-          <View style={s.signupHeader}>
-            <Image
-              source={require('../../assets/images/app-logo.png')}
-              style={s.signupLogo}
-            />
-            <Text style={s.signupTitle}>Create your account</Text>
-            <Text style={s.signupSubtitle}>
-              Save your progress and join the leaderboard
-            </Text>
-          </View>
-        )}
+        <View style={s.signupHeader}>
+          <Image
+            source={require('../../assets/images/app-logo.png')}
+            style={s.signupLogo}
+          />
+          <Text style={s.signupTitle}>Create your account</Text>
+          <Text style={s.signupSubtitle}>
+            Save your progress and join the leaderboard
+          </Text>
+        </View>
 
         <View style={s.signupCard}>
-          <View style={s.signupField}>
-            <Text style={s.signupLabel}>Email</Text>
-            <View style={s.signupInputRow}>
-              <Ionicons name='mail-outline' size={20} color='#78909C' />
-              <TextInput
-                style={s.signupInput}
-                value={email}
-                onChangeText={onChangeEmail}
-                placeholder='you@example.com'
-                placeholderTextColor='#B0BEC5'
-                autoCapitalize='none'
-                keyboardType='email-address'
-                autoCorrect={false}
-              />
-            </View>
+          <Text style={s.signupLabel}>{"Who's training?"}</Text>
+          <View style={s.segmentRow}>
+            {([['self', 'Me'], ['child', 'My child']] as const).map(([value, label]) => {
+              const active = (data.accountFor ?? 'self') === value;
+              return (
+                <TouchableOpacity
+                  key={value}
+                  style={[s.segment, active && s.segmentActive]}
+                  onPress={() => onChange({ accountFor: value })}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[s.segmentText, active && s.segmentTextActive]}>{label}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
+
+          <SignupField
+            label={isChild ? "Child's name" : 'Your name'}
+            icon='person-outline'
+            value={data.name}
+            onChangeText={(name) => onChange({ name })}
+            placeholder={isChild ? 'Shows on the leaderboard' : 'What teammates call you'}
+            autoCapitalize='words'
+            maxLength={30}
+          />
+
+          {isChild && (
+            <SignupField
+              label='Parent name'
+              icon='people-outline'
+              value={data.parentName}
+              onChangeText={(parentName) => onChange({ parentName })}
+              placeholder='Your name'
+              autoCapitalize='words'
+              maxLength={60}
+            />
+          )}
+
+          <SignupField
+            label={isChild ? 'Parent email' : 'Email'}
+            icon='mail-outline'
+            value={data.email}
+            onChangeText={(email) => onChange({ email })}
+            placeholder='you@example.com'
+            autoCapitalize='none'
+            keyboardType='email-address'
+            autoComplete='email'
+          />
 
           <View style={s.signupField}>
             <Text style={s.signupLabel}>Password</Text>
@@ -628,24 +580,71 @@ function SignUpScreen({
               <Ionicons name='lock-closed-outline' size={20} color='#78909C' />
               <TextInput
                 style={s.signupInput}
-                value={password}
-                onChangeText={onChangePassword}
+                value={data.password}
+                onChangeText={(password) => onChange({ password })}
                 placeholder='At least 6 characters'
                 placeholderTextColor='#B0BEC5'
-                secureTextEntry
+                secureTextEntry={!showPassword}
+                autoCapitalize='none'
+                autoComplete='new-password'
+                textContentType='newPassword'
+              />
+              <TouchableOpacity onPress={() => setShowPassword((p) => !p)} hitSlop={8}>
+                <Ionicons
+                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={20}
+                  color='#78909C'
+                />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={s.locationRow}>
+            <View style={{ flex: 2 }}>
+              <SignupField
+                label='City'
+                value={data.city}
+                onChangeText={(city) => onChange({ city })}
+                placeholder='Optional'
+                autoCapitalize='words'
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <SignupField
+                label='State'
+                value={data.state}
+                onChangeText={(state) => onChange({ state })}
+                placeholder='e.g. CA'
+                autoCapitalize='characters'
+                maxLength={20}
               />
             </View>
           </View>
 
+          <PickerField
+            label='Club'
+            icon='shield-outline'
+            value={data.club?.name ?? null}
+            placeholder='Find your club (optional)'
+            onPress={() => setPicker('club')}
+            onClear={() => onChange({ club: null })}
+          />
+
+          <PickerField
+            label='Team'
+            icon='people-outline'
+            value={data.team?.name ?? null}
+            placeholder='Find your team (optional)'
+            onPress={() => setPicker('team')}
+            onClear={() => onChange({ team: null })}
+          />
+
           {error && <Text style={s.signupError}>{error}</Text>}
 
           <TouchableOpacity
-            style={[
-              s.signupBtn,
-              (loading || !email.trim() || !password) && s.signupBtnDisabled,
-            ]}
+            style={[s.signupBtn, loading && s.signupBtnDisabled]}
             onPress={handleCreate}
-            disabled={loading || !email.trim() || !password}
+            disabled={loading}
             activeOpacity={0.85}
           >
             {loading ? (
@@ -667,201 +666,297 @@ function SignUpScreen({
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      <ClubPickerModal
+        visible={picker === 'club'}
+        selected={data.club}
+        onSelect={(club) => {
+          // A team from a different club no longer fits
+          const keepTeam = !!club?.id && data.team?.club_id === club.id;
+          onChange({ club, team: keepTeam ? data.team : null });
+          setPicker(null);
+        }}
+        onClose={() => setPicker(null)}
+      />
+
+      <TeamPickerModal
+        visible={picker === 'team'}
+        clubId={data.club?.id ?? null}
+        selectedId={data.team?.id ?? null}
+        onSelect={(team) => {
+          // Picking a team fills in its club when none was chosen
+          const club =
+            data.club ?? (team.club_id && team.club_name ? { id: team.club_id, name: team.club_name } : null);
+          onChange({ team, club });
+          setPicker(null);
+        }}
+        onClose={() => setPicker(null)}
+      />
     </KeyboardAvoidingView>
   );
 }
 
-// SCREEN — CLUB SEARCH (player onboarding)
-
-function ClubSearchScreen({
-  selectedId,
-  onSelect,
-  onNext,
+function SignupField({
+  label,
+  icon,
+  ...inputProps
 }: {
-  selectedId: string | null;
-  onSelect: (id: string | null) => void;
-  onNext: () => void;
+  label: string;
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
+} & React.ComponentProps<typeof TextInput>) {
+  return (
+    <View style={s.signupField}>
+      <Text style={s.signupLabel}>{label}</Text>
+      <View style={s.signupInputRow}>
+        {icon && <Ionicons name={icon} size={20} color='#78909C' />}
+        <TextInput
+          style={s.signupInput}
+          placeholderTextColor='#B0BEC5'
+          autoCorrect={false}
+          {...inputProps}
+        />
+      </View>
+    </View>
+  );
+}
+
+function PickerField({
+  label,
+  icon,
+  value,
+  placeholder,
+  onPress,
+  onClear,
+}: {
+  label: string;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  value: string | null;
+  placeholder: string;
+  onPress: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <View style={s.signupField}>
+      <Text style={s.signupLabel}>{label}</Text>
+      <TouchableOpacity style={s.signupInputRow} onPress={onPress} activeOpacity={0.8}>
+        <Ionicons name={icon} size={20} color='#78909C' />
+        <Text
+          style={[s.signupInput, s.pickerValue, !value && s.pickerPlaceholder]}
+          numberOfLines={1}
+        >
+          {value ?? placeholder}
+        </Text>
+        {value ? (
+          <TouchableOpacity onPress={onClear} hitSlop={8}>
+            <Ionicons name='close-circle' size={20} color='#B0BEC5' />
+          </TouchableOpacity>
+        ) : (
+          <Ionicons name='chevron-forward' size={20} color='#B0BEC5' />
+        )}
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// Tapping a result picks it and closes, so there's no bottom button for the
+// keyboard to cover (see Android edge-to-edge Modal keyboard issue).
+function PickerModal({
+  visible,
+  title,
+  subtitle,
+  query,
+  onChangeQuery,
+  placeholder,
+  isFetching,
+  onClose,
+  children,
+}: {
+  visible: boolean;
+  title: string;
+  subtitle: string;
+  query: string;
+  onChangeQuery: (q: string) => void;
+  placeholder: string;
+  isFetching: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Modal
+      visible={visible}
+      animationType='slide'
+      presentationStyle='pageSheet'
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={s.safeArea} edges={['top', 'bottom']}>
+        <View style={s.pickerHeader}>
+          <Text style={s.pickerTitle}>{title}</Text>
+          <TouchableOpacity onPress={onClose} hitSlop={10}>
+            <Ionicons name='close' size={26} color='#1a1a2e' />
+          </TouchableOpacity>
+        </View>
+        <ScrollView
+          contentContainerStyle={s.scrollContent}
+          keyboardShouldPersistTaps='handled'
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={s.subtitle}>{subtitle}</Text>
+          <View style={s.clubSearchInputRow}>
+            <Ionicons name='search-outline' size={20} color='#78909C' />
+            <TextInput
+              style={s.clubSearchInput}
+              value={query}
+              onChangeText={onChangeQuery}
+              placeholder={placeholder}
+              placeholderTextColor='#B0BEC5'
+              autoCorrect={false}
+              autoFocus
+              returnKeyType='search'
+            />
+            {isFetching && <ActivityIndicator size='small' color='#1f89ee' />}
+          </View>
+          {children}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function ClubPickerModal({
+  visible,
+  selected,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  selected: ClubChoice | null;
+  onSelect: (club: ClubChoice | null) => void;
+  onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const { data: results = [], isFetching } = useClubSearch(query);
+  const trimmedQuery = query.trim();
+  const canAddClub =
+    trimmedQuery.length >= 2 &&
+    !isFetching &&
+    !results.some((club) => club.name.toLowerCase() === trimmedQuery.toLowerCase());
+
+  const isSelected = (club: ClubResult) => selected?.id === club.id;
 
   return (
-    <KeyboardAvoidingView
-      style={s.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <PickerModal
+      visible={visible}
+      title='Find your club'
+      subtitle='Search for your soccer club or academy to join their leaderboard.'
+      query={query}
+      onChangeQuery={setQuery}
+      placeholder='Search club name...'
+      isFetching={isFetching}
+      onClose={onClose}
     >
-      <ScrollView
-        contentContainerStyle={s.scrollContent}
-        keyboardShouldPersistTaps='handled'
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={s.title}>Find your club</Text>
-        <Text style={s.subtitle}>
-          Search for your soccer club or academy to join their leaderboard.
-        </Text>
+      {trimmedQuery.length >= 2 && results.length === 0 && !isFetching && (
+        <Text style={s.clubSearchEmpty}>{`No clubs found for "${trimmedQuery}"`}</Text>
+      )}
 
-        <View style={s.clubSearchInputRow}>
-          <Ionicons name='search-outline' size={20} color='#78909C' />
-          <TextInput
-            style={s.clubSearchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder='Search club name...'
-            placeholderTextColor='#B0BEC5'
-            autoCorrect={false}
-            returnKeyType='search'
-          />
-          {isFetching && <ActivityIndicator size='small' color='#1f89ee' />}
-        </View>
+      {trimmedQuery.length === 0 && results.length > 0 && (
+        <Text style={s.clubSearchSectionLabel}>Clubs to check out</Text>
+      )}
 
-        {query.trim().length >= 2 && results.length === 0 && !isFetching && (
-          <Text style={s.clubSearchEmpty}>No clubs found for "{query}"</Text>
-        )}
-
-        {query.trim().length === 0 && results.length > 0 && (
-          <Text style={s.clubSearchSectionLabel}>Clubs to check out</Text>
-        )}
-
-        {results.map((club) => (
-          <TouchableOpacity
-            key={club.id}
-            style={[
-              s.optionRow,
-              selectedId === club.id && s.optionRowSelected,
-            ]}
-            onPress={() => onSelect(selectedId === club.id ? null : club.id)}
-            activeOpacity={0.8}
+      {results.map((club) => (
+        <TouchableOpacity
+          key={club.id}
+          style={[s.optionRow, isSelected(club) && s.optionRowSelected]}
+          onPress={() => onSelect({ id: club.id, name: club.name })}
+          activeOpacity={0.8}
+        >
+          {club.logo_url ? (
+            <Image source={{ uri: club.logo_url }} style={s.clubLogoThumb} />
+          ) : (
+            <Ionicons name='shield-outline' size={22} color='#1f89ee' />
+          )}
+          <Text
+            style={[s.optionLabel, { flex: 1 }, isSelected(club) && s.optionLabelSelected]}
           >
-            {club.logo_url ? (
-              <Image source={{ uri: club.logo_url }} style={s.clubLogoThumb} />
-            ) : (
-              <Text style={s.optionEmoji}>🏟️</Text>
-            )}
-            <Text
-              style={[
-                s.optionLabel,
-                { flex: 1 },
-                selectedId === club.id && s.optionLabelSelected,
-              ]}
-            >
-              {club.name}
-            </Text>
-            {selectedId === club.id && (
-              <Ionicons name='checkmark-circle' size={22} color='#1f89ee' />
-            )}
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+            {club.name}
+          </Text>
+          {isSelected(club) && (
+            <Ionicons name='checkmark-circle' size={22} color='#1f89ee' />
+          )}
+        </TouchableOpacity>
+      ))}
 
-      <View style={s.bottomPad}>
-        <PrimaryButton
-          label={selectedId ? 'Join this club →' : 'Continue'}
-          onPress={onNext}
-        />
-        {!selectedId && (
-          <TouchableOpacity style={s.skipLink} onPress={onNext}>
-            <Text style={s.skipLinkText}>My club isn't listed — skip</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-    </KeyboardAvoidingView>
+      {canAddClub && (
+        <TouchableOpacity
+          style={[s.optionRow, s.addClubRow]}
+          onPress={() => onSelect({ id: null, name: trimmedQuery })}
+          activeOpacity={0.8}
+        >
+          <Ionicons name='add-circle' size={22} color='#1f89ee' />
+          <View style={s.optionText}>
+            <Text style={s.optionLabel}>{`Add "${trimmedQuery}"`}</Text>
+            <Text style={s.optionSub}>Not listed? Add your club so teammates can find it</Text>
+          </View>
+        </TouchableOpacity>
+      )}
+    </PickerModal>
   );
 }
 
-function TeamSearchScreen({
+function TeamPickerModal({
+  visible,
   clubId,
   selectedId,
   onSelect,
-  onNext,
+  onClose,
 }: {
+  visible: boolean;
   clubId: string | null;
   selectedId: string | null;
-  onSelect: (team: TeamResult | null) => void;
-  onNext: () => void;
+  onSelect: (team: TeamResult) => void;
+  onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const { data: results = [], isFetching } = useTeamSearch(query, clubId);
 
   return (
-    <KeyboardAvoidingView
-      style={s.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <PickerModal
+      visible={visible}
+      title='Find your team'
+      subtitle='Join your team to train with your teammates and see where you rank.'
+      query={query}
+      onChangeQuery={setQuery}
+      placeholder='Search team name...'
+      isFetching={isFetching}
+      onClose={onClose}
     >
-      <ScrollView
-        contentContainerStyle={s.scrollContent}
-        keyboardShouldPersistTaps='handled'
-        showsVerticalScrollIndicator={false}
-      >
-        <Text style={s.title}>Find your team</Text>
-        <Text style={s.subtitle}>
-          Join your team to train with your teammates and see where you rank.
-        </Text>
+      {query.trim().length >= 2 && results.length === 0 && !isFetching && (
+        <Text style={s.clubSearchEmpty}>{`No teams found for "${query.trim()}"`}</Text>
+      )}
 
-        <View style={s.clubSearchInputRow}>
-          <Ionicons name='search-outline' size={20} color='#78909C' />
-          <TextInput
-            style={s.clubSearchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder='Search team name...'
-            placeholderTextColor='#B0BEC5'
-            autoCorrect={false}
-            returnKeyType='search'
-          />
-          {isFetching && <ActivityIndicator size='small' color='#1f89ee' />}
-        </View>
+      {query.trim().length === 0 && results.length > 0 && (
+        <Text style={s.clubSearchSectionLabel}>Teams in your club</Text>
+      )}
 
-        {query.trim().length >= 2 && results.length === 0 && !isFetching && (
-          <Text style={s.clubSearchEmpty}>No teams found for "{query}"</Text>
-        )}
-
-        {query.trim().length === 0 && results.length > 0 && (
-          <Text style={s.clubSearchSectionLabel}>Teams in your club</Text>
-        )}
-
-        {results.map((team) => (
-          <TouchableOpacity
-            key={team.id}
-            style={[
-              s.optionRow,
-              selectedId === team.id && s.optionRowSelected,
-            ]}
-            onPress={() => onSelect(selectedId === team.id ? null : team)}
-            activeOpacity={0.8}
-          >
-            <Ionicons name='people' size={22} color='#1f89ee' />
-            <View style={s.optionText}>
-              <Text
-                style={[
-                  s.optionLabel,
-                  selectedId === team.id && s.optionLabelSelected,
-                ]}
-              >
-                {team.name}
-              </Text>
-              {team.club_name && (
-                <Text style={s.optionSub}>{team.club_name}</Text>
-              )}
-            </View>
-            {selectedId === team.id && (
-              <Ionicons name='checkmark-circle' size={22} color='#1f89ee' />
-            )}
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      <View style={s.bottomPad}>
-        <PrimaryButton
-          label={selectedId ? 'Join this team →' : 'Continue'}
-          onPress={onNext}
-        />
-        {!selectedId && (
-          <TouchableOpacity style={s.skipLink} onPress={onNext}>
-            <Text style={s.skipLinkText}>I'll do this later — skip</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-    </KeyboardAvoidingView>
+      {results.map((team) => (
+        <TouchableOpacity
+          key={team.id}
+          style={[s.optionRow, selectedId === team.id && s.optionRowSelected]}
+          onPress={() => onSelect(team)}
+          activeOpacity={0.8}
+        >
+          <Ionicons name='people' size={22} color='#1f89ee' />
+          <View style={s.optionText}>
+            <Text style={[s.optionLabel, selectedId === team.id && s.optionLabelSelected]}>
+              {team.name}
+            </Text>
+            {team.club_name && <Text style={s.optionSub}>{team.club_name}</Text>}
+          </View>
+          {selectedId === team.id && (
+            <Ionicons name='checkmark-circle' size={22} color='#1f89ee' />
+          )}
+        </TouchableOpacity>
+      ))}
+    </PickerModal>
   );
 }
 
@@ -1564,6 +1659,59 @@ const s = StyleSheet.create({
     fontSize: 16,
     color: '#1a1a2e',
     fontWeight: '600',
+  },
+  addClubRow: {
+    borderStyle: 'dashed',
+  },
+
+  // CREATE ACCOUNT
+  segmentRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F5F7FA',
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  segment: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  segmentActive: {
+    backgroundColor: '#1f89ee',
+  },
+  segmentText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#78909C',
+  },
+  segmentTextActive: {
+    color: '#FFF',
+  },
+  locationRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  pickerValue: {
+    paddingVertical: 16,
+  },
+  pickerPlaceholder: {
+    color: '#B0BEC5',
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+  },
+  pickerTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#1a1a2e',
   },
   clubSearchEmpty: {
     fontSize: 14,
