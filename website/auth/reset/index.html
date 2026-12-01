@@ -53,11 +53,17 @@
 
     const $ = (id) => document.getElementById(id);
     const tokenHash = new URLSearchParams(location.search).get('token_hash');
+    // Supabase's default email link lands with the session in the hash instead
+    const hashParams = new URLSearchParams(location.hash.slice(1));
+    const hashSession = hashParams.get('type') === 'recovery' && hashParams.get('access_token')
+      ? { access_token: hashParams.get('access_token'), refresh_token: hashParams.get('refresh_token') }
+      : null;
+    if (hashSession) history.replaceState(null, '', location.pathname);
     const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
-    if (!tokenHash) {
+    if (!tokenHash && !hashSession) {
       $('form').hidden = true;
       $('invalid').hidden = false;
     }
@@ -72,7 +78,10 @@
       // The session from verifyOtp only lives in memory, so a retry after a failed
       // updateUser reuses it rather than trying the already-spent token again.
       const { data: { session } } = await client.auth.getSession();
-      if (!session) {
+      if (!session && hashSession) {
+        const { error } = await client.auth.setSession(hashSession);
+        if (error) return fail('This link has expired or was already used. Ask for a new one from the app.');
+      } else if (!session) {
         const { error } = await client.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' });
         if (error) return fail('This link has expired or was already used. Ask for a new one from the app.');
       }

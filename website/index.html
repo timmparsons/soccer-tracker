@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script>
+    // Password reset links from Supabase land here; hand them to the reset page
+    if (/[#&]type=recovery/.test(location.hash)) location.replace('/auth/reset/' + location.hash);
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Master Touch – Soccer Training App for Youth Players | Track Touches, Juggling &amp; Streaks</title>
