@@ -10,6 +10,7 @@ import {
 import { useAndroidModalKeyboard } from '@/hooks/useAndroidModalKeyboard';
 import { useClubSearch } from '@/hooks/useClubSearch';
 import { useCoachTeams } from '@/hooks/useCoachTeams';
+import { useCreateClub } from '@/hooks/useCreateClub';
 import { useProfile } from '@/hooks/useProfile';
 import { useUserSquadBadges } from '@/hooks/useSquadBadges';
 import { useActiveStreak, useTouchTracking } from '@/hooks/useTouchTracking';
@@ -106,6 +107,7 @@ const ProfilePage = () => {
   const nameModalKb = useAndroidModalKeyboard();
   const playerClubModalKb = useAndroidModalKeyboard();
   const createClubModalKb = useAndroidModalKeyboard();
+  const createClub = useCreateClub();
   const coachClubSearchModalKb = useAndroidModalKeyboard();
   const [selectedBadge, setSelectedBadge] = useState<{
     badge: Badge;
@@ -114,20 +116,25 @@ const ProfilePage = () => {
 
   // Club info for coaches
   const { data: teamClub, refetch: refetchClub } = useQuery({
-    queryKey: ['team-club', profile?.team_id],
-    enabled: !!profile?.is_coach && !!profile?.team_id,
+    queryKey: ['team-club', profile?.team_id, (profile as any)?.club_id],
+    enabled: !!profile?.is_coach && (!!profile?.team_id || !!(profile as any)?.club_id),
     staleTime: 0,
     queryFn: async () => {
-      const { data: team } = await supabase
-        .from('teams')
-        .select('club_id')
-        .eq('id', profile!.team_id!)
-        .single();
-      if (!(team as any)?.club_id) return null;
+      // No team yet — fall back to the club set on the profile itself
+      let clubId: string | null = (profile as any)?.club_id ?? null;
+      if (profile!.team_id) {
+        const { data: team } = await supabase
+          .from('teams')
+          .select('club_id')
+          .eq('id', profile!.team_id)
+          .single();
+        clubId = (team as any)?.club_id ?? clubId;
+      }
+      if (!clubId) return null;
       const { data: club } = await supabase
         .from('clubs')
         .select('id, name, join_code, logo_url')
-        .eq('id', (team as any).club_id)
+        .eq('id', clubId)
         .single();
       return club as { id: string; name: string; join_code: string; logo_url: string | null } | null;
     },
@@ -449,32 +456,32 @@ const ProfilePage = () => {
     }
   };
 
-  const handleCreateClub = async () => {
-    if (!clubNameInput.trim() || !profile?.team_id) return;
-    setSavingClub(true);
-    try {
-      const joinCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const { data: club, error } = await supabase
-        .from('clubs')
-        .insert({
-          name: clubNameInput.trim(),
-          join_code: joinCode,
-          created_by: user!.id,
-        })
-        .select()
-        .single();
-      if (error || !club) throw error;
+  // With a team, the whole team moves into the club; without one, just this profile
+  const linkClub = async (clubId: string) => {
+    if (profile?.team_id) {
       await Promise.all([
-        supabase
-          .from('teams')
-          .update({ club_id: (club as any).id })
-          .eq('id', profile.team_id),
+        supabase.from('teams').update({ club_id: clubId }).eq('id', profile.team_id),
         supabase
           .from('profiles')
-          .update({ club_id: (club as any).id } as any)
+          .update({ club_id: clubId } as any)
           .eq('team_id', profile.team_id),
       ]);
-      await refetchClub();
+    } else {
+      await supabase
+        .from('profiles')
+        .update({ club_id: clubId } as any)
+        .eq('id', user!.id);
+    }
+    queryClient.invalidateQueries({ queryKey: ['profile', user!.id] });
+    await refetchClub();
+  };
+
+  const handleCreateClub = async () => {
+    if (!clubNameInput.trim() || !profile) return;
+    setSavingClub(true);
+    try {
+      const club = await createClub.mutateAsync(clubNameInput);
+      await linkClub(club.id);
       setShowCreateClubModal(false);
       setClubNameInput('');
     } catch {
@@ -485,29 +492,16 @@ const ProfilePage = () => {
   };
 
   const handleJoinClubBySearch = async (clubId: string, clubName: string) => {
-    if (!profile?.team_id) {
-      Alert.alert(
-        'Create a Team First',
-        'You need to create a team before joining a club. Use "Create Team" on this page first.',
-      );
-      return;
-    }
+    if (!profile) return;
     setSavingClub(true);
     try {
-      await Promise.all([
-        supabase
-          .from('teams')
-          .update({ club_id: clubId })
-          .eq('id', profile.team_id),
-        supabase
-          .from('profiles')
-          .update({ club_id: clubId } as any)
-          .eq('team_id', profile.team_id),
-      ]);
-      await refetchClub();
+      await linkClub(clubId);
       setShowCoachClubSearchModal(false);
       setCoachClubQuery('');
-      Alert.alert('Joined!', `Your team is now part of ${clubName}.`);
+      Alert.alert(
+        'Joined!',
+        profile.team_id ? `Your team is now part of ${clubName}.` : `You're now part of ${clubName}.`,
+      );
     } catch {
       Alert.alert('Error', 'Something went wrong.');
     } finally {
