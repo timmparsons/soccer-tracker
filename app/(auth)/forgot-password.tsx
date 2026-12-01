@@ -235,6 +235,8 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: '#1a1a2e',
     fontWeight: '600',
+    // Fabric recycles native inputs; without an explicit 0 the code field's spacing leaks in
+    letterSpacing: 0,
   },
   codeInput: {
     paddingVertical: 16,
