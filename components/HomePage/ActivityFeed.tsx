@@ -1,11 +1,12 @@
 import CheerRow from '@/components/HomePage/CheerRow';
 import { useCheersForItems, useMyReactions } from '@/hooks/useFeedCheers';
-import { TeamActivityItem, useActivityFeed } from '@/hooks/useTeamActivity';
+import { FeedScope, TeamActivityItem, useActivityFeed } from '@/hooks/useTeamActivity';
 import { FeedBadgeTone } from '@/lib/activityFeedCopy';
 import { useProfile } from '@/hooks/useProfile';
 import { useUser } from '@/hooks/useUser';
 import { formatTimeAgo } from '@/utils/formatTimeAgo';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -21,6 +22,8 @@ const FALLBACK_AVATAR =
 
 const EMPTY_ACTIVITY: TeamActivityItem[] = [];
 
+const FEED_SCOPE_KEY = 'activityFeedScope';
+
 const badgeStyles: Record<FeedBadgeTone, { backgroundColor: string }> = {
   blue: { backgroundColor: '#EFF6FF' },
   green: { backgroundColor: '#E8F7EC' },
@@ -31,11 +34,26 @@ const badgeColors: Record<FeedBadgeTone, string> = {
 };
 
 const ActivityFeed = () => {
-  const { data: rawActivity } = useActivityFeed(15);
-  const activity = rawActivity ?? EMPTY_ACTIVITY;
   const { data: user } = useUser();
   const router = useRouter();
   const { data: profile } = useProfile(user?.id);
+  const teamId = profile?.team_id ?? null;
+
+  const [savedScope, setSavedScope] = useState<FeedScope>('everyone');
+  useEffect(() => {
+    AsyncStorage.getItem(FEED_SCOPE_KEY).then((v) => {
+      if (v === 'team') setSavedScope('team');
+    });
+  }, []);
+  // Without a team there's nothing to narrow to
+  const scope: FeedScope = teamId ? savedScope : 'everyone';
+  const changeScope = (next: FeedScope) => {
+    setSavedScope(next);
+    AsyncStorage.setItem(FEED_SCOPE_KEY, next);
+  };
+
+  const { data: rawActivity } = useActivityFeed(15, scope, teamId);
+  const activity = rawActivity ?? EMPTY_ACTIVITY;
 
   // Hold the feed still while new items land in the background (realtime),
   // rather than reshuffling rows out from under a user mid-scroll — surface
@@ -44,6 +62,13 @@ const ActivityFeed = () => {
   const [pendingCount, setPendingCount] = useState(0);
   const displayedRef = useRef<TeamActivityItem[]>([]);
   const initializedRef = useRef(false);
+
+  // Switching scope swaps the whole list, so start fresh rather than
+  // counting every row as "new"
+  useEffect(() => {
+    initializedRef.current = false;
+    setPendingCount(0);
+  }, [scope]);
 
   useEffect(() => {
     if (rawActivity === undefined) return;
@@ -73,11 +98,34 @@ const ActivityFeed = () => {
   const { data: cheersMap = new Map() } = useCheersForItems(feedItemKeys);
   const { data: myReactions = new Map(), isLoading: cheerKeysLoading } = useMyReactions(user?.id);
 
-  if (displayed.length === 0 && pendingCount === 0) return null;
+  if (displayed.length === 0 && pendingCount === 0 && !teamId) return null;
 
   return (
     <View style={styles.card}>
-      <Text style={styles.label}>Activity</Text>
+      <View style={styles.header}>
+        <Text style={styles.label}>Activity</Text>
+        {teamId && (
+          <View style={styles.scopeSwitch}>
+            {(['everyone', 'team'] as const).map((option) => (
+              <TouchableOpacity
+                key={option}
+                style={[styles.scopeOption, scope === option && styles.scopeOptionActive]}
+                onPress={() => changeScope(option)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.scopeText, scope === option && styles.scopeTextActive]}>
+                  {option === 'everyone' ? 'Everyone' : 'My Team'}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </View>
+      {displayed.length === 0 && pendingCount === 0 && rawActivity !== undefined && (
+        <Text style={styles.empty}>
+          {scope === 'team' ? 'No team activity yet. Get the first session in.' : 'No activity yet.'}
+        </Text>
+      )}
       {pendingCount > 0 && (
         <TouchableOpacity style={styles.newActivityPill} onPress={showNewActivity} activeOpacity={0.8}>
           <Ionicons name='arrow-up' size={13} color='#FFFFFF' />
@@ -169,11 +217,49 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 3,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
   label: {
     fontSize: 15,
     fontWeight: '800',
     color: '#1a1a2e',
-    marginBottom: 12,
+  },
+  scopeSwitch: {
+    flexDirection: 'row',
+    backgroundColor: '#F0F4F8',
+    borderRadius: 14,
+    padding: 3,
+  },
+  scopeOption: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 11,
+  },
+  scopeOptionActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  scopeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#78909C',
+  },
+  scopeTextActive: {
+    color: '#1f89ee',
+  },
+  empty: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#78909C',
+    paddingVertical: 8,
   },
   newActivityPill: {
     flexDirection: 'row',

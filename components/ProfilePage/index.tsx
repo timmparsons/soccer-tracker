@@ -20,7 +20,6 @@ import { promptForReview } from '@/lib/rateApp';
 import { supabase } from '@/lib/supabase';
 import { getLevelFromXp, getRankBadge, getRankName } from '@/lib/xp';
 import { getDisplayName } from '@/utils/getDisplayName';
-import { getGlobalDisplayName } from '@/utils/globalLeaderboardName';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
@@ -39,7 +38,6 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -91,7 +89,9 @@ const ProfilePage = () => {
   const [hometownState, setHometownState] = useState('');
   const [savingLocation, setSavingLocation] = useState(false);
   const [editingLocation, setEditingLocation] = useState(false);
-  const [globalPublic, setGlobalPublic] = useState(false);
+  const [activityVisibility, setActivityVisibility] = useState<
+    'everyone' | 'team'
+  >('everyone');
   const [showPlayerClubModal, setShowPlayerClubModal] = useState(false);
   const [playerClubQuery, setPlayerClubQuery] = useState('');
   const [savingPlayerClub, setSavingPlayerClub] = useState(false);
@@ -193,7 +193,9 @@ const ProfilePage = () => {
     if (!profile) return;
     setHometownCity((profile as any)?.hometown_city ?? '');
     setHometownState((profile as any)?.hometown_state ?? '');
-    setGlobalPublic((profile as any)?.show_on_global_leaderboard ?? false);
+    setActivityVisibility(
+      (profile as any)?.activity_visibility === 'team' ? 'team' : 'everyone',
+    );
   }, [profile?.id]);
 
   const handlePickImage = async () => {
@@ -475,23 +477,13 @@ const ProfilePage = () => {
     }
   };
 
-  // With a team, the whole team moves into the club; without one, just this profile
+  // Moves the coach and every team they run (plus its players) into the club
   const linkClub = async (clubId: string) => {
-    if (profile?.team_id) {
-      await Promise.all([
-        supabase.from('teams').update({ club_id: clubId }).eq('id', profile.team_id),
-        supabase
-          .from('profiles')
-          .update({ club_id: clubId } as any)
-          .eq('team_id', profile.team_id),
-      ]);
-    } else {
-      await supabase
-        .from('profiles')
-        .update({ club_id: clubId } as any)
-        .eq('id', user!.id);
-    }
+    const { error } = await supabase.rpc('set_coach_club', { p_club_id: clubId });
+    if (error) throw error;
     queryClient.invalidateQueries({ queryKey: ['profile', user!.id] });
+    queryClient.invalidateQueries({ queryKey: ['coach-teams', user!.id] });
+    queryClient.invalidateQueries({ queryKey: ['club-touches-leaderboard'] });
     await refetchClub();
   };
 
@@ -518,8 +510,10 @@ const ProfilePage = () => {
       setShowCoachClubSearchModal(false);
       setCoachClubQuery('');
       Alert.alert(
-        'Joined!',
-        profile.team_id ? `Your team is now part of ${clubName}.` : `You're now part of ${clubName}.`,
+        'Club Updated',
+        coachTeams.length > 0
+          ? `Your ${coachTeams.length === 1 ? 'team is' : 'teams are'} now part of ${clubName}.`
+          : `You're now part of ${clubName}.`,
       );
     } catch {
       Alert.alert('Error', 'Something went wrong.');
@@ -586,14 +580,18 @@ const ProfilePage = () => {
     }
   };
 
-  const handleToggleGlobal = async (val: boolean) => {
-    setGlobalPublic(val);
-    if (val && !hometownCity) setEditingLocation(true);
-    if (!val) setEditingLocation(false);
+  const handleSetVisibility = async (val: 'everyone' | 'team') => {
+    if (val === activityVisibility) return;
+    const previous = activityVisibility;
+    setActivityVisibility(val);
+    if (val === 'team') setEditingLocation(false);
     try {
-      await updateProfile({ show_on_global_leaderboard: val });
+      await updateProfile({ activity_visibility: val });
+      queryClient.invalidateQueries({ queryKey: ['activity-feed'] });
+      queryClient.invalidateQueries({ queryKey: ['club-touches-leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['global-touches-leaderboard'] });
     } catch {
-      setGlobalPublic(!val);
+      setActivityVisibility(previous);
       Alert.alert('Error', 'Failed to update visibility.');
     }
   };
@@ -993,7 +991,16 @@ const ProfilePage = () => {
                         <Ionicons name='camera' size={9} color='#FFF' />
                       </View>
                     </TouchableOpacity>
-                    <Text style={styles.clubCardTitle}>{teamClub.name}</Text>
+                    <Text style={styles.clubCardTitle} numberOfLines={1}>
+                      {teamClub.name}
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.clubChangeBtn}
+                      onPress={() => setShowCoachClubSearchModal(true)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.clubChangeBtnText}>Change</Text>
+                    </TouchableOpacity>
                   </View>
                   {!teamClub.created_by && (
                     <TouchableOpacity
@@ -1196,7 +1203,9 @@ const ProfilePage = () => {
                     <View style={styles.infoTextContainer}>
                       <Text style={styles.infoLabel}>Team</Text>
                       <Text style={styles.infoValue}>
-                        {profile?.teams?.name || 'No team'}
+                        {profile?.is_coach && coachTeams.length > 0
+                          ? coachTeams.map((t) => t.name).join(', ')
+                          : profile?.teams?.name || 'No team'}
                       </Text>
                     </View>
                   </View>
@@ -1254,10 +1263,21 @@ const ProfilePage = () => {
                           <Text style={styles.myTeamCopyText}>Copy Code</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
+                          style={styles.myTeamCopyBtn}
+                          onPress={handleJoinTeam}
+                        >
+                          <Ionicons
+                            name='swap-horizontal'
+                            size={15}
+                            color='#1f89ee'
+                          />
+                          <Text style={styles.myTeamCopyText}>Change</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
                           style={styles.myTeamLeaveBtn}
                           onPress={handleLeaveTeam}
                         >
-                          <Text style={styles.myTeamLeaveText}>Leave Team</Text>
+                          <Text style={styles.myTeamLeaveText}>Leave</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -1286,6 +1306,49 @@ const ProfilePage = () => {
                       <Text style={styles.createTeamButtonText}>
                         Create a Team
                       </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {/* Club - coaches */}
+                {profile?.is_coach && (
+                  <View style={styles.settingsCard}>
+                    <TouchableOpacity
+                      style={styles.settingsRow}
+                      onPress={() => {
+                        setShowSettingsModal(false);
+                        setShowCoachClubSearchModal(true);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View style={styles.settingsRowLeft}>
+                        <View
+                          style={[
+                            styles.settingsIconBg,
+                            { backgroundColor: '#EDE7F6' },
+                          ]}
+                        >
+                          {teamClub?.logo_url ? (
+                            <Image
+                              source={{ uri: teamClub.logo_url }}
+                              style={styles.settingsIconImage}
+                            />
+                          ) : (
+                            <Ionicons name='shield' size={20} color='#7E57C2' />
+                          )}
+                        </View>
+                        <View>
+                          <Text style={styles.settingsLabel}>My Club</Text>
+                          <Text style={styles.settingsValue}>
+                            {teamClub ? teamClub.name : 'Not set'}
+                          </Text>
+                        </View>
+                      </View>
+                      <Ionicons
+                        name='chevron-forward'
+                        size={20}
+                        color='#B0BEC5'
+                      />
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1321,7 +1384,7 @@ const ProfilePage = () => {
 
                     <View style={styles.settingsDivider} />
 
-                    {/* Global Leaderboard toggle */}
+                    {/* Activity visibility */}
                     <View style={styles.settingsRow}>
                       <View style={[styles.settingsRowLeft, styles.settingsRowLeftFlex]}>
                         <View
@@ -1330,34 +1393,58 @@ const ProfilePage = () => {
                             { backgroundColor: '#EFF6FF' },
                           ]}
                         >
-                          <Ionicons name='globe' size={20} color='#1f89ee' />
+                          <Ionicons
+                            name={activityVisibility === 'team' ? 'people' : 'globe'}
+                            size={20}
+                            color='#1f89ee'
+                          />
                         </View>
                         <View style={styles.settingsTextFlex}>
                           <Text style={styles.settingsLabel}>
-                            Global Leaderboard
+                            Share My Activity
                           </Text>
-                          <Text style={styles.settingsValue} numberOfLines={1}>
-                            {getGlobalDisplayName(displayName)}
+                          <Text style={styles.settingsValue}>
+                            {activityVisibility === 'team'
+                              ? 'Only your teammates see your sessions'
+                              : 'Feed, club and global leaderboards'}
                           </Text>
-                          {(hometownCity || hometownState) && (
-                            <Text style={styles.settingsSubValue} numberOfLines={1}>
-                              {[hometownCity, hometownState]
-                                .filter(Boolean)
-                                .join(', ')}
-                            </Text>
-                          )}
+                          {activityVisibility === 'everyone' &&
+                            (hometownCity || hometownState) && (
+                              <Text style={styles.settingsSubValue} numberOfLines={1}>
+                                {[hometownCity, hometownState]
+                                  .filter(Boolean)
+                                  .join(', ')}
+                              </Text>
+                            )}
                         </View>
                       </View>
-                      <Switch
-                        value={globalPublic}
-                        onValueChange={handleToggleGlobal}
-                        trackColor={{ false: '#DDE1E7', true: '#1f89ee' }}
-                        thumbColor='#FFF'
-                        style={styles.settingsSwitch}
-                      />
+                    </View>
+                    <View style={styles.visibilitySwitch}>
+                      {(['everyone', 'team'] as const).map((option) => (
+                        <TouchableOpacity
+                          key={option}
+                          style={[
+                            styles.visibilityOption,
+                            activityVisibility === option &&
+                              styles.visibilityOptionActive,
+                          ]}
+                          onPress={() => handleSetVisibility(option)}
+                          activeOpacity={0.8}
+                        >
+                          <Text
+                            style={[
+                              styles.visibilityText,
+                              activityVisibility === option &&
+                                styles.visibilityTextActive,
+                            ]}
+                          >
+                            {option === 'everyone' ? 'Everyone' : 'My Team'}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
                     </View>
 
-                    {globalPublic &&
+                    {activityVisibility === 'everyone' &&
                       (editingLocation ? (
                         <View style={styles.locationInputsContainer}>
                           <TextInput
@@ -2035,7 +2122,8 @@ const ProfilePage = () => {
                 <Text style={styles.modalEmoji}>🔍</Text>
                 <Text style={styles.modalTitle}>Find Your Club</Text>
                 <Text style={styles.modalSubtitle}>
-                  Search for your club or academy to link your team.
+                  Search for your club or academy. Every team you coach moves
+                  with you.
                 </Text>
               </View>
               <TextInput
@@ -2099,6 +2187,18 @@ const ProfilePage = () => {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
+              <TouchableOpacity
+                style={styles.modalCancel}
+                onPress={() => {
+                  setShowCoachClubSearchModal(false);
+                  setCoachClubQuery('');
+                  setShowCreateClubModal(true);
+                }}
+              >
+                <Text style={[styles.modalCancelText, { color: '#1f89ee' }]}>
+                  Can&apos;t find it? Create a club
+                </Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.modalCancel}
                 onPress={() => {
@@ -3017,11 +3117,34 @@ const styles = StyleSheet.create({
     color: '#78909C',
     marginTop: 1,
   },
-  // Scaled switch keeps its full layout width, so pull it right to line its
-  // visible edge up with the chevrons on the other rows
-  settingsSwitch: {
-    transform: [{ scaleX: 0.6 }, { scaleY: 0.6 }],
-    marginRight: -8,
+  visibilitySwitch: {
+    flexDirection: 'row',
+    backgroundColor: '#F0F4F8',
+    borderRadius: 12,
+    padding: 3,
+    marginBottom: 8,
+  },
+  visibilityOption: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  visibilityOptionActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  visibilityText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#78909C',
+  },
+  visibilityTextActive: {
+    color: '#1f89ee',
   },
   settingsIconBg: {
     width: 48,
@@ -3353,9 +3476,23 @@ const styles = StyleSheet.create({
     color: '#1f89ee',
   },
   clubCardTitle: {
+    flex: 1,
     fontSize: 15,
     fontWeight: '800',
     color: '#1a1a2e',
+  },
+  clubChangeBtn: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  clubChangeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1f89ee',
   },
   clubLogoContainer: {
     width: 30,

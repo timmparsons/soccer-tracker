@@ -12,6 +12,7 @@ type UpdateProfileInput = {
   club_id?: string | null;
   avatar_url?: string | null;
   show_on_global_leaderboard?: boolean;
+  activity_visibility?: 'everyone' | 'team';
   hometown_city?: string | null;
   hometown_state?: string | null;
 };

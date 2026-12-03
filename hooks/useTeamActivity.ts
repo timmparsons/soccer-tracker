@@ -145,7 +145,30 @@ function badgeMessage(
 // How far back the feed looks for activity from any user on the team.
 const FEED_WINDOW_DAYS = 60;
 
-async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
+export type FeedScope = 'everyone' | 'team';
+
+async function fetchActivityItems(
+  limit: number,
+  scope: FeedScope,
+  teamId: string | null,
+): Promise<TeamActivityItem[]> {
+  // Team scope narrows every source query to teammates up front, so the
+  // global row limits below don't crowd them out.
+  let teamMemberIds: string[] | null = null;
+  if (scope === 'team' && teamId) {
+    const { data: members } = await supabase
+      .from('profiles')
+      .select('id')
+      .eq('team_id', teamId);
+    teamMemberIds = (members ?? []).map((m) => m.id);
+    if (teamMemberIds.length === 0) return [];
+  }
+  // Cast keeps TS from expanding the full PostgREST builder generics
+  const forTeam = <Q,>(query: Q, column: string): Q =>
+    teamMemberIds
+      ? (query as unknown as { in: (c: string, v: string[]) => Q }).in(column, teamMemberIds)
+      : query;
+
   const windowAgoDate = getLocalDate(
     new Date(Date.now() - FEED_WINDOW_DAYS * 24 * 60 * 60 * 1000),
   );
@@ -154,21 +177,27 @@ async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
   );
 
   // Fetch sessions from the window across all users
-  const { data: sessions } = await supabase
-    .from('daily_sessions')
-    .select(
-      'user_id, date, touches_logged, drill_id, juggle_count, created_at, is_game_speed, duration_minutes, focus_areas, drills(name)',
-    )
+  const { data: sessions } = await forTeam(
+    supabase
+      .from('daily_sessions')
+      .select(
+        'user_id, date, touches_logged, drill_id, juggle_count, created_at, is_game_speed, duration_minutes, focus_areas, drills(name)',
+      ),
+    'user_id',
+  )
     .gte('date', windowAgoDate)
     .order('created_at', { ascending: false })
     .limit(200);
 
   // Fetch recent 1v1 wins globally
-  const { data: wins } = await supabase
-    .from('player_challenges')
-    .select(
-      'id, winner_id, challenger_id, challenged_id, challenger_completed_at, challenged_completed_at, created_at',
-    )
+  const { data: wins } = await forTeam(
+    supabase
+      .from('player_challenges')
+      .select(
+        'id, winner_id, challenger_id, challenged_id, challenger_completed_at, challenged_completed_at, created_at',
+      ),
+    'winner_id',
+  )
     .eq('status', 'completed')
     .gte('created_at', windowAgo.toISOString())
     .order('created_at', { ascending: false })
@@ -187,9 +216,12 @@ async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
     'perf_sky_high_silver',
     'perf_sky_high_gold',
   ]);
-  const { data: rawBadgeEarns } = await (supabase as any)
-    .from('user_badges')
-    .select('id, user_id, badge_id, earned_at, badges(name, description)')
+  const { data: rawBadgeEarns } = await forTeam(
+    (supabase as any)
+      .from('user_badges')
+      .select('id, user_id, badge_id, earned_at, badges(name, description)'),
+    'user_id',
+  )
     .gte('earned_at', windowAgo.toISOString())
     .order('earned_at', { ascending: false })
     .limit(30);
@@ -198,31 +230,40 @@ async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
   );
 
   // Fetch recent street challenge completions
-  const { data: streetCompletions } = await (supabase as any)
-    .from('street_challenge_completions')
-    .select(
-      'id, profile_id, challenge_id, challenge_name, category, created_at',
-    )
+  const { data: streetCompletions } = await forTeam(
+    (supabase as any)
+      .from('street_challenge_completions')
+      .select(
+        'id, profile_id, challenge_id, challenge_name, category, created_at',
+      ),
+    'profile_id',
+  )
     .gte('created_at', windowAgo.toISOString())
     .order('created_at', { ascending: false })
     .limit(30);
 
   // Fetch recent daily challenge completions
-  const { data: dailyChallengeCompletions } = await (supabase as any)
-    .from('daily_challenge_completions')
-    .select(
-      'id, profile_id, challenge_id, time_seconds, created_at, daily_challenges(title)',
-    )
+  const { data: dailyChallengeCompletions } = await forTeam(
+    (supabase as any)
+      .from('daily_challenge_completions')
+      .select(
+        'id, profile_id, challenge_id, time_seconds, created_at, daily_challenges(title)',
+      ),
+    'profile_id',
+  )
     .gte('created_at', windowAgo.toISOString())
     .order('created_at', { ascending: false })
     .limit(30);
 
   // Fetch recent daily sprint completions
-  const { data: sprintCompletions } = await (supabase as any)
-    .from('sprint_attempts')
-    .select(
-      'id, profile_id, combo_id, duration_ms, reps_completed, is_pr, is_crown, created_at',
-    )
+  const { data: sprintCompletions } = await forTeam(
+    (supabase as any)
+      .from('sprint_attempts')
+      .select(
+        'id, profile_id, combo_id, duration_ms, reps_completed, is_pr, is_crown, created_at',
+      ),
+    'profile_id',
+  )
     .gte('created_at', windowAgo.toISOString())
     .order('created_at', { ascending: false })
     .limit(30);
@@ -342,13 +383,19 @@ async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
 
   if (allUserIds.length === 0) return [];
 
-  // Fetch all relevant profiles, excluding coaches and test accounts
+  // Fetch all relevant profiles, excluding coaches and test accounts.
+  // Team-only sharers are dropped unless they're on the viewer's team.
   const { data: profiles } = await supabase
     .from('profiles')
     .select('id, name, display_name, avatar_url')
     .in('id', allUserIds)
     .eq('is_coach', false)
-    .eq('is_test_account', false);
+    .eq('is_test_account', false)
+    .or(
+      teamId
+        ? `activity_visibility.eq.everyone,team_id.eq.${teamId}`
+        : 'activity_visibility.eq.everyone',
+    );
 
   if (!profiles || profiles.length === 0) return [];
 
@@ -795,7 +842,11 @@ async function fetchActivityItems(limit: number): Promise<TeamActivityItem[]> {
   return finalItems;
 }
 
-export function useActivityFeed(limit = 7) {
+export function useActivityFeed(
+  limit = 7,
+  scope: FeedScope = 'everyone',
+  teamId: string | null = null,
+) {
   const queryClient = useQueryClient();
 
   // Live updates — the feed is built from a handful of source tables plus
@@ -821,7 +872,7 @@ export function useActivityFeed(limit = 7) {
   }, [queryClient]);
 
   return useQuery({
-    queryKey: ['activity-feed', limit, getLocalDate()],
-    queryFn: () => fetchActivityItems(limit),
+    queryKey: ['activity-feed', limit, scope, teamId, getLocalDate()],
+    queryFn: () => fetchActivityItems(limit, scope, teamId),
   });
 }

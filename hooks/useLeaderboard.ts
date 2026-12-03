@@ -181,7 +181,8 @@ export async function fetchClubTouchesLeaderboard(clubId: string, seasonStartDat
     .select('id, name, display_name, avatar_url')
     .eq('club_id', clubId)
     .eq('is_coach', false)
-    .eq('is_test_account', false);
+    .eq('is_test_account', false)
+    .eq('activity_visibility', 'everyone');
 
   if (membersError) throw membersError;
   if (!clubMembers || clubMembers.length === 0) return [];
@@ -203,7 +204,8 @@ export async function fetchGlobalTouchesLeaderboard(seasonStartDate?: string | n
     .from('profiles')
     .select('id, name, display_name, avatar_url')
     .eq('is_coach', false)
-    .eq('is_test_account', false);
+    .eq('is_test_account', false)
+    .eq('activity_visibility', 'everyone');
 
   if (profilesError) throw profilesError;
   if (!allProfiles || allProfiles.length === 0) return [];

@@ -28,34 +28,18 @@ export default function JoinTeam() {
   const [search, setSearch] = useState('');
   const [teamCode, setTeamCode] = useState('');
   const [loading, setLoading] = useState(false);
-  const [justJoined, setJustJoined] = useState(false);
 
+  const currentTeamName = profile?.team_id ? (profile.teams?.name ?? 'your current team') : null;
   const { data: teams = [], isFetching: searching } = useTeamSearch(search, profile?.club_id);
 
-  // If already on a team (and didn't just join), show message
-  if (profile?.team_id && !justJoined) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.centered}>
-          <Ionicons name='checkmark-circle' size={64} color='#22c55e' />
-          <Text style={styles.title}>Already on a Team!</Text>
-          <Text style={styles.subtitle}>
-            You&apos;re already part of a team. Leave your current team to join a
-            different one.
-          </Text>
-          <TouchableOpacity style={styles.button} onPress={() => router.back()}>
-            <Text style={styles.buttonText}>Go Back</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   const join = async (team: JoinableTeam) => {
+    if (team.id === profile?.team_id) {
+      Alert.alert('Already There', `You're already on ${team.name}.`);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      // Mark as just joined to prevent "Already on a Team" screen from showing
-      setJustJoined(true);
       await joinTeam(team);
       await refetchProfile();
       Alert.alert(
@@ -69,7 +53,6 @@ export default function JoinTeam() {
         ]
       );
     } catch (error: unknown) {
-      setJustJoined(false);
       console.error('Error joining team:', error);
       Alert.alert('Error', error instanceof Error ? error.message : 'Failed to join team');
     } finally {
@@ -78,7 +61,10 @@ export default function JoinTeam() {
   };
 
   const handlePickTeam = (team: TeamResult) => {
-    Alert.alert(`Join ${team.name}?`, team.club_name ?? undefined, [
+    const detail = currentTeamName
+      ? `You'll leave ${currentTeamName}.${team.club_name ? `\n${team.club_name}` : ''}`
+      : (team.club_name ?? undefined);
+    Alert.alert(`Join ${team.name}?`, detail, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Join', onPress: () => join(team) },
     ]);
@@ -127,9 +113,11 @@ export default function JoinTeam() {
             <Ionicons name='enter' size={64} color='#1f89ee' />
           </View>
 
-          <Text style={styles.title}>Join a Team</Text>
+          <Text style={styles.title}>{currentTeamName ? 'Change Team' : 'Join a Team'}</Text>
           <Text style={styles.subtitle}>
-            Search for your team, or enter the code your coach shared
+            {currentTeamName
+              ? `You're on ${currentTeamName}. Find your new team, or enter its code.`
+              : 'Search for your team, or enter the code your coach shared'}
           </Text>
 
           {/* Team Search */}
@@ -253,12 +241,6 @@ const styles = StyleSheet.create({
   content: {
     padding: 20,
     paddingBottom: 40,
-  },
-  centered: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
   },
   backButton: {
     width: 40,
