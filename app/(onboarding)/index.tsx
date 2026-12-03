@@ -700,19 +700,22 @@ function CreateAccountScreen({
 
           <Text style={s.signupLabel}>{"I'm signing up as"}</Text>
           <View style={s.segmentRow}>
-            {([['self', 'Player'], ['child', 'Parent'], ['coach', 'Coach']] as const).map(([value, label]) => {
-              const active = (data.accountFor ?? 'self') === value;
-              return (
-                <TouchableOpacity
-                  key={value}
-                  style={[s.segment, active && s.segmentActive]}
-                  onPress={() => onChange({ accountFor: value })}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[s.segmentText, active && s.segmentTextActive]}>{label}</Text>
-                </TouchableOpacity>
-              );
-            })}
+            {/* Someone joining a coach's team isn't signing up as a coach */}
+            {([['self', 'Player'], ['child', 'Parent'], ['coach', 'Coach']] as const)
+              .filter(([value]) => !data.invite || value !== 'coach')
+              .map(([value, label]) => {
+                const active = (data.accountFor ?? 'self') === value;
+                return (
+                  <TouchableOpacity
+                    key={value}
+                    style={[s.segment, active && s.segmentActive]}
+                    onPress={() => onChange({ accountFor: value })}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[s.segmentText, active && s.segmentTextActive]}>{label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
           </View>
 
           <SignupField
