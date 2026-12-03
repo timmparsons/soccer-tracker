@@ -1,48 +1,29 @@
 import InvitePlayersCard from '@/components/CoachDashboard/InvitePlayersCard';
 import RosterCard from '@/components/CoachDashboard/RosterCard';
 import SampleTeamPreview from '@/components/CoachDashboard/SampleTeamPreview';
-import InactivePlayersModal from '@/components/common/InactivePlayersModal';
-import NotificationBell from '@/components/common/NotificationBell';
-import CoachChallengeModal from '@/components/modals/CoachChallengeModal';
-import { useCoachChallenges } from '@/hooks/useCoachChallenges';
-import { useAwardCoachPick, useCoachPickForDate, useRemoveCoachPick } from '@/hooks/useCoachPicks';
 import { PlayerStats, useCoachTeamPlayers } from '@/hooks/useCoachTeamPlayers';
 import { useCoachTeams } from '@/hooks/useCoachTeams';
-import { useCoachingTips } from '@/hooks/useCoachingTips';
-import { useAndroidModalKeyboard } from '@/hooks/useAndroidModalKeyboard';
-import { useCheersForItems, useMyReactions } from '@/hooks/useFeedCheers';
-import { useInactivePlayers } from '@/hooks/useInactivePlayers';
-import { useNudgePlayer } from '@/hooks/useNudgePlayer';
 import { useProfile } from '@/hooks/useProfile';
 import { useTeamDailySessions } from '@/hooks/useTeamDailySessions';
 import { useUser } from '@/hooks/useUser';
-import { buildCoachCheerKey } from '@/lib/coachCheerKey';
 import { supabase } from '@/lib/supabase';
-import GameSpeedPrompt, { SessionFocus } from '@/components/modals/GameSpeedPrompt';
-import { getLocalDate } from '@/utils/getLocalDate';
 import { Ionicons } from '@expo/vector-icons';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   Image,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const MAX_SESSION_TOUCHES = 9999;
 // Keep the invite banner above the roster until the team is this big
 const INVITE_BANNER_MAX_PLAYERS = 5;
 
@@ -51,37 +32,15 @@ export default function CoachDashboard() {
   const router = useRouter();
   const { data: user } = useUser();
   const { data: profile, refetch: refetchProfile } = useProfile(user?.id);
-  const queryClient = useQueryClient();
   const { data: coachTeams = [], refetch: refetchCoachTeams } = useCoachTeams(user?.id);
 
   // Team switcher state
   const [switcherVisible, setSwitcherVisible] = useState(false);
   const [switchingTeam, setSwitchingTeam] = useState(false);
-  const [inactiveModalVisible, setInactiveModalVisible] = useState(false);
-  const { data: nudgeModalPlayers = [] } = useInactivePlayers(profile?.team_id);
 
-  // Modal state
-  const [selectedPlayer, setSelectedPlayer] = useState<PlayerStats | null>(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const { onDialogLayout, kbOverlap } = useAndroidModalKeyboard();
-  const [modalTab, setModalTab] = useState<'log' | 'edit'>('log');
-  const [touchCount, setTouchCount] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState('');
-  const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [tipsExpanded, setTipsExpanded] = useState(false);
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | null>(null);
   const [cellInfo, setCellInfo] = useState<{ player: PlayerStats; date: string } | null>(null);
-  const [challengeModalVisible, setChallengeModalVisible] = useState(false);
-  const [sessionFocus, setSessionFocus] = useState<SessionFocus | null>(null);
-
-  // Edit session state
-  const [editSessions, setEditSessions] = useState<{ id: string; date: string; touches_logged: number }[]>([]);
-  const [loadingEditSessions, setLoadingEditSessions] = useState(false);
-  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
-  const [editCount, setEditCount] = useState('');
-  const [editSaving, setEditSaving] = useState(false);
-
 
   // Get team info
   const { data: team } = useQuery({
@@ -141,40 +100,6 @@ export default function CoachDashboard() {
     setRefreshing(false);
   }, [refetch]);
 
-  // AI coaching tips — compute params from teamPlayers directly (hook must be before early returns)
-  const tipsParams = (() => {
-    if (!teamPlayers || teamPlayers.length === 0) return null;
-    const now = Date.now();
-    const activeCount = teamPlayers.filter(
-      (p) => p.last_session_date && new Date(p.last_session_date).getTime() > now - 3 * 24 * 60 * 60 * 1000
-    ).length;
-    const inactiveNames = teamPlayers
-      .filter((p) => !p.last_session_date || new Date(p.last_session_date).getTime() < now - 7 * 24 * 60 * 60 * 1000)
-      .slice(0, 3)
-      .map((p) => p.display_name || p.name);
-    const totalMins = teamPlayers.reduce((s, p) => s + p.week_minutes, 0);
-    const totalWeekTouches = teamPlayers.reduce((s, p) => s + p.week_touches, 0);
-    const avgTpm = totalMins > 0 ? Math.round(totalWeekTouches / totalMins) : 0;
-    const top = teamPlayers[0];
-    return {
-      playerCount: teamPlayers.length,
-      activePlayers: activeCount,
-      inactivePlayers: inactiveNames,
-      avgTpm,
-      topPlayerName: top?.display_name || top?.name,
-      topPlayerWeekTouches: top?.week_touches ?? 0,
-      avgWeekTouches: Math.round(totalWeekTouches / teamPlayers.length),
-    };
-  })();
-
-  const { data: tips = [], isFetching: tipsFetching } = useCoachingTips(
-    profile?.team_id ?? undefined,
-    tipsParams,
-  );
-
-  // Coach challenges — must be before early returns
-  const { data: coachChallenges = [] } = useCoachChallenges(user?.id);
-
   // Sort players: consistency first (days active), then volume
   // Must be before early returns — rules of hooks
   const sortedPlayers = useMemo(
@@ -186,73 +111,6 @@ export default function CoachDashboard() {
       ),
     [teamPlayers],
   );
-
-  // Coach engagement tools — cheer, coach's choice, nudge
-  const today = getLocalDate();
-  const cheerKeys = useMemo(
-    () => sortedPlayers.map((p) => buildCoachCheerKey(p.id, today)),
-    [sortedPlayers, today],
-  );
-  const { data: cheersByKey = new Map() } = useCheersForItems(cheerKeys);
-  const { data: myReactionsByKey = new Map() } = useMyReactions(user?.id);
-  const { data: coachPick } = useCoachPickForDate(profile?.team_id, today);
-  const { mutate: awardCoachPick } = useAwardCoachPick();
-  const { mutate: removeCoachPick } = useRemoveCoachPick();
-  const { mutate: nudgePlayer, isPending: nudgePending } = useNudgePlayer();
-
-  const handleTogglePick = (player: PlayerStats) => {
-    if (!profile?.team_id || !user?.id) return;
-    if (coachPick?.player_id === player.id) {
-      removeCoachPick({ teamId: profile.team_id, date: today });
-    } else {
-      awardCoachPick({
-        teamId: profile.team_id,
-        coachId: user.id,
-        playerId: player.id,
-        date: today,
-        playerPushToken: player.expo_push_token,
-      });
-    }
-  };
-
-  const handleNudge = (player: PlayerStats) => {
-    if (!profile?.team_id) return;
-    nudgePlayer(
-      { playerId: player.id, teamId: profile.team_id, playerPushToken: player.expo_push_token },
-      {
-        onError: () => {
-          Alert.alert('Could not send nudge', 'Please try again.');
-        },
-      },
-    );
-  };
-
-  const handleNudgeAll = (players: PlayerStats[]) => {
-    if (!profile?.team_id) return;
-    const teamId = profile.team_id;
-    Alert.alert(
-      'Nudge All Inactive Players',
-      `Send a reminder push to ${players.length} inactive player${players.length === 1 ? '' : 's'}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Nudge All',
-          onPress: () => {
-            players.forEach((player) => {
-              nudgePlayer(
-                { playerId: player.id, teamId, playerPushToken: player.expo_push_token },
-                {
-                  onError: () => {
-                    Alert.alert('Could not send nudge', `Failed to nudge ${player.display_name || player.name}.`);
-                  },
-                },
-              );
-            });
-          },
-        },
-      ],
-    );
-  };
 
   // Redirect if not a coach
   if (!profile?.is_coach) {
@@ -293,14 +151,6 @@ export default function CoachDashboard() {
   const totalPlayers = teamPlayers?.length || 0;
   const activePlayers = teamPlayers?.filter((p) => p.today_touches > 0).length || 0;
 
-  const inactivePlayers = teamPlayers?.filter((p) => {
-    if (!p.last_session_date) return true;
-    const lastSession = new Date(p.last_session_date);
-    const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    return lastSession < sevenDaysAgo;
-  }) || [];
-
   // Roster grouping: active-today players surface first, 0-touch players are
   // visually separated/muted below so the coach's eye lands on who trained.
   const activeTodayPlayers = sortedPlayers.filter((p) => p.today_touches > 0);
@@ -328,190 +178,21 @@ export default function CoachDashboard() {
   // Top performer this week
   const topPerformer = teamPlayers && teamPlayers.length > 0 ? teamPlayers[0] : null;
 
-  const renderPlayerCard = (player: PlayerStats) => {
-    const activeChallenge = coachChallenges.find(
-      (c) => c.player_id === player.id && c.status === 'active',
-    );
-    const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const recentCompleted = coachChallenges.find(
-      (c) =>
-        c.player_id === player.id &&
-        c.status === 'completed' &&
-        c.completed_at &&
-        new Date(c.completed_at).getTime() > sevenDaysAgo,
-    );
-    const feedItemKey = buildCoachCheerKey(player.id, today);
-    return (
-      <RosterCard
-        key={player.id}
-        player={player}
-        weekDates={weekDates}
-        sessionMap={sessionMap}
-        isExpanded={expandedPlayerId === player.id}
-        onToggleExpand={() =>
-          setExpandedPlayerId(expandedPlayerId === player.id ? null : player.id)
-        }
-        onCellPress={(date) => setCellInfo({ player, date })}
-        onLogPress={() => handlePlayerPress(player)}
-        onEditPress={() => handleEditPress(player)}
-        onChallengePress={() => {
-          if (activeChallenge) {
-            Alert.alert(
-              'Active Challenge',
-              `${player.display_name || player.name} already has an active challenge. Wait for them to complete it first.`,
-            );
-            return;
-          }
-          setExpandedPlayerId(null);
-          setSelectedPlayer(player);
-          setChallengeModalVisible(true);
-        }}
-        onRemovePress={() => handleRemovePlayer(player)}
-        activeChallenge={activeChallenge}
-        recentCompleted={recentCompleted}
-        feedItemKey={feedItemKey}
-        coachId={user?.id ?? ''}
-        cheerData={cheersByKey.get(feedItemKey)}
-        myReaction={myReactionsByKey.get(feedItemKey)}
-        isPicked={coachPick?.player_id === player.id}
-        onTogglePick={() => handleTogglePick(player)}
-        onNudge={() => handleNudge(player)}
-        isInactiveToday={player.today_touches === 0}
-      />
-    );
-  };
-
-  // Handle opening modal for a player
-  const handlePlayerPress = (player: PlayerStats) => {
-    setSelectedPlayer(player);
-    setTouchCount('');
-    setDurationMinutes('');
-    setModalTab('log');
-    setEditSessions([]);
-    setEditingSessionId(null);
-    setEditCount('');
-    setSessionFocus(null);
-    setModalVisible(true);
-  };
-
-  const handleEditPress = (player: PlayerStats) => {
-    setSelectedPlayer(player);
-    setTouchCount('');
-    setDurationMinutes('');
-    setEditSessions([]);
-    setEditingSessionId(null);
-    setEditCount('');
-    setSessionFocus(null);
-    setModalVisible(true);
-    // Load edit sessions immediately
-    handleSwitchToEdit(player.id);
-  };
-
-  const handleSwitchToEdit = async (playerId: string) => {
-    setModalTab('edit');
-    setLoadingEditSessions(true);
-    try {
-      const { data } = await supabase
-        .from('daily_sessions')
-        .select('id, date, touches_logged')
-        .eq('user_id', playerId)
-        .order('date', { ascending: false })
-        .limit(10);
-      setEditSessions(data || []);
-    } finally {
-      setLoadingEditSessions(false);
-    }
-  };
-
-  const handleUpdateSession = async () => {
-    const count = parseInt(editCount, 10);
-    if (!count || count <= 0 || isNaN(count) || !editingSessionId) return;
-
-    if (count > MAX_SESSION_TOUCHES) {
-      Alert.alert('Too many touches', `Maximum is ${MAX_SESSION_TOUCHES.toLocaleString()} per session.`);
-      return;
-    }
-
-    setEditSaving(true);
-    try {
-      const { error } = await supabase
-        .from('daily_sessions')
-        .update({ touches_logged: count })
-        .eq('id', editingSessionId);
-      if (error) throw error;
-      Alert.alert('Updated!', 'Session score updated.');
-      await refetch();
-      setModalVisible(false);
-    } catch {
-      Alert.alert('Error', 'Failed to update session.');
-    } finally {
-      setEditSaving(false);
-    }
-  };
-
-  const closeModal = () => {
-    setModalVisible(false);
-    setTouchCount('');
-    setDurationMinutes('');
-    setSelectedPlayer(null);
-    setEditSessions([]);
-    setEditingSessionId(null);
-    setEditCount('');
-    setSessionFocus(null);
-  };
-
-  // Handle saving touches for a player
-  const handleSaveTouches = async () => {
-    const count = parseInt(touchCount, 10);
-
-    if (!count || count <= 0 || isNaN(count)) {
-      Alert.alert('Invalid Count', 'Please enter a valid touch count');
-      return;
-    }
-
-    if (count > MAX_SESSION_TOUCHES) {
-      Alert.alert('Too many touches', `Maximum is ${MAX_SESSION_TOUCHES.toLocaleString()} per session.`);
-      return;
-    }
-
-    if (!selectedPlayer) return;
-
-    setSaving(true);
-
-    try {
-      const today = getLocalDate();
-      const duration = durationMinutes ? parseInt(durationMinutes, 10) : null;
-
-      const { error } = await supabase
-        .from('daily_sessions')
-        .insert({
-          user_id: selectedPlayer.id,
-          touches_logged: count,
-          duration_minutes: duration,
-          date: today,
-          training_focus: sessionFocus,
-          is_game_speed: sessionFocus === 'match_pace',
-        });
-
-      if (error) throw error;
-
-      Alert.alert(
-        'Touches Logged!',
-        `${count.toLocaleString()} touches recorded for ${selectedPlayer.display_name || selectedPlayer.name}`
-      );
-
-      await refetch();
-      setModalVisible(false);
-      setTouchCount('');
-      setDurationMinutes('');
-      setSelectedPlayer(null);
-      setSessionFocus(null);
-    } catch (error) {
-      Alert.alert('Error', 'Failed to save touches. Please try again.');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const renderPlayerCard = (player: PlayerStats) => (
+    <RosterCard
+      key={player.id}
+      player={player}
+      weekDates={weekDates}
+      sessionMap={sessionMap}
+      isExpanded={expandedPlayerId === player.id}
+      onToggleExpand={() =>
+        setExpandedPlayerId(expandedPlayerId === player.id ? null : player.id)
+      }
+      onCellPress={(date) => setCellInfo({ player, date })}
+      onViewProfile={() => router.push({ pathname: '/player/[id]', params: { id: player.id } })}
+      isInactiveToday={player.today_touches === 0}
+    />
+  );
 
   const handleSwitchTeam = async (teamId: string) => {
     if (!user?.id || teamId === profile?.team_id) {
@@ -523,50 +204,6 @@ export default function CoachDashboard() {
     await refetchProfile();
     setSwitchingTeam(false);
     setSwitcherVisible(false);
-  };
-
-  // Remove player from team
-  const handleRemovePlayer = (player: PlayerStats) => {
-    Alert.alert(
-      'Remove Player',
-      `Remove ${player.display_name || player.name} from the team? They can rejoin with the team code.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Remove',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              const { error } = await supabase
-                .from('profiles')
-                .update({ team_id: null })
-                .eq('id', player.id);
-              if (error) throw error;
-              await refetch();
-            } catch {
-              Alert.alert('Error', 'Failed to remove player. Please try again.');
-            }
-          },
-        },
-      ],
-    );
-  };
-
-  // Format last active time
-  const formatLastActive = (dateStr: string | null) => {
-    if (!dateStr) return 'Never';
-
-    const date = new Date(dateStr);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-    if (diffHours < 1) return 'Just now';
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays} days ago`;
-    return `${Math.floor(diffDays / 7)}w ago`;
   };
 
   return (
@@ -600,10 +237,6 @@ export default function CoachDashboard() {
           )}
         </View>
         <View style={styles.headerRight}>
-          <NotificationBell
-            hasNewCheers={nudgeModalPlayers.length > 0}
-            onNotificationPress={() => setInactiveModalVisible(true)}
-          />
           <TouchableOpacity onPress={() => router.push('/(tabs)/profile')} activeOpacity={0.8}>
             <View style={styles.headerAvatarGlow} />
             <Image
@@ -626,21 +259,6 @@ export default function CoachDashboard() {
             compact
             onDismiss={dismissInviteBanner}
           />
-        )}
-
-        {/* Global nudge action — targets everyone with 0 touches today */}
-        {inactiveTodayPlayers.length > 0 && (
-          <TouchableOpacity
-            style={[styles.nudgeAllHeaderBtn, nudgePending && styles.nudgeAllHeaderBtnDisabled]}
-            onPress={() => handleNudgeAll(inactiveTodayPlayers)}
-            disabled={nudgePending}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="notifications" size={16} color="#FFF" />
-            <Text style={styles.nudgeAllHeaderBtnText}>
-              Nudge All Inactive ({inactiveTodayPlayers.length})
-            </Text>
-          </TouchableOpacity>
         )}
 
         {/* Roster */}
@@ -666,88 +284,6 @@ export default function CoachDashboard() {
             </>
           ) : null}
         </View>
-
-        {/* Needs attention */}
-        {inactivePlayers.length > 0 && (
-          <View style={styles.attentionCard}>
-            <View style={styles.attentionHeader}>
-              <Ionicons name="alert-circle" size={18} color="#F59E0B" />
-              <Text style={styles.attentionTitle}>Needs Attention</Text>
-              <View style={styles.attentionBadge}>
-                <Text style={styles.attentionBadgeText}>{inactivePlayers.length}</Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.nudgeAllBtn, nudgePending && styles.nudgeAllBtnDisabled]}
-                onPress={() => handleNudgeAll(inactivePlayers)}
-                disabled={nudgePending}
-              >
-                <Ionicons name="notifications-outline" size={13} color="#92400E" />
-                <Text style={styles.nudgeAllBtnText}>Nudge All</Text>
-              </TouchableOpacity>
-            </View>
-            <View style={styles.attentionList}>
-              {inactivePlayers.map((player) => (
-                <TouchableOpacity
-                  key={player.id}
-                  style={styles.attentionPlayer}
-                  onPress={() => handlePlayerPress(player)}
-                >
-                  <Text style={styles.attentionPlayerName}>
-                    {player.display_name || player.name}
-                  </Text>
-                  <Text style={styles.attentionPlayerTime}>
-                    {formatLastActive(player.last_session_date)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
-
-        {/* AI tips (collapsible) */}
-        {(tips.length > 0 || tipsFetching) && (
-          <View style={styles.tipsCard}>
-            <TouchableOpacity
-              style={styles.tipsHeader}
-              onPress={() => setTipsExpanded((v) => !v)}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.tipsTitle}>Training Tips</Text>
-              <View style={styles.tipsHeaderRight}>
-                <TouchableOpacity
-                  onPress={() =>
-                    queryClient.invalidateQueries({
-                      queryKey: ['coaching-tips', profile?.team_id],
-                    })
-                  }
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Ionicons name="refresh-outline" size={16} color="#1f89ee" />
-                </TouchableOpacity>
-                <Ionicons
-                  name={tipsExpanded ? 'chevron-up' : 'chevron-down'}
-                  size={16}
-                  color="#78909C"
-                />
-              </View>
-            </TouchableOpacity>
-            {tipsExpanded && (
-              tipsFetching && tips.length === 0 ? (
-                <ActivityIndicator color="#1f89ee" style={{ marginVertical: 12 }} />
-              ) : (
-                tips.map((tip, i) => (
-                  <View key={i}>
-                    {i > 0 && <View style={styles.tipDivider} />}
-                    <View style={styles.tipRow}>
-                      <Text style={styles.tipTitle}>{tip.title}</Text>
-                      <Text style={styles.tipBody}>{tip.body}</Text>
-                    </View>
-                  </View>
-                ))
-              )
-            )}
-          </View>
-        )}
 
       </ScrollView>
 
@@ -780,20 +316,6 @@ export default function CoachDashboard() {
             </View>
           </TouchableOpacity>
         </Modal>
-      )}
-
-      {/* COACH CHALLENGE MODAL */}
-      {profile?.team_id && user?.id && (
-        <CoachChallengeModal
-          visible={challengeModalVisible}
-          onClose={() => setChallengeModalVisible(false)}
-          coachId={user.id}
-          teamId={profile.team_id}
-          preselectedPlayer={selectedPlayer ? {
-            id: selectedPlayer.id,
-            name: selectedPlayer.display_name || selectedPlayer.name,
-          } : undefined}
-        />
       )}
 
       {/* CELL INFO SHEET */}
@@ -834,168 +356,12 @@ export default function CoachDashboard() {
                     <Text style={styles.cellInfoStatLabel}>{hitTarget ? 'Hit target' : 'Missed'}</Text>
                   </View>
                 </View>
-                <TouchableOpacity
-                  style={styles.cellInfoEditBtn}
-                  onPress={() => { setCellInfo(null); handleEditPress(player); }}
-                >
-                  <Text style={styles.cellInfoEditText}>Edit Session</Text>
-                </TouchableOpacity>
               </View>
             </View>
           </Modal>
         );
       })()}
 
-      {/* ADD TOUCHES MODAL */}
-      <Modal transparent visible={modalVisible} animationType="slide" onRequestClose={closeModal} statusBarTranslucent={Platform.OS === 'android'}>
-        <View style={styles.modalOverlay} onLayout={onDialogLayout}>
-          <TouchableOpacity style={styles.modalBackdrop} activeOpacity={1} onPress={closeModal} />
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-              <View style={[styles.modalContent, { paddingBottom: Math.max(40, insets.bottom + 24), marginBottom: kbOverlap }]}>
-                <View style={styles.modalHeader}>
-                  <Ionicons name="football" size={32} color="#1f89ee" />
-                  <Text style={styles.modalTitle}>
-                    {selectedPlayer?.display_name || selectedPlayer?.name}
-                  </Text>
-                </View>
-
-                {/* Tab switcher */}
-                <View style={styles.modalTabs}>
-                  <TouchableOpacity
-                    style={[styles.modalTab, modalTab === 'log' && styles.modalTabActive]}
-                    onPress={() => setModalTab('log')}
-                  >
-                    <Text style={[styles.modalTabText, modalTab === 'log' && styles.modalTabTextActive]}>
-                      Log
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.modalTab, modalTab === 'edit' && styles.modalTabActive]}
-                    onPress={() => selectedPlayer && handleSwitchToEdit(selectedPlayer.id)}
-                  >
-                    <Text style={[styles.modalTabText, modalTab === 'edit' && styles.modalTabTextActive]}>
-                      Edit
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {modalTab === 'log' ? (
-                  !sessionFocus ? (
-                    <GameSpeedPrompt onSelect={setSessionFocus} />
-                  ) : (
-                  <>
-                    <View style={styles.inputGroup}>
-                      <Text style={styles.inputLabel}>Touch Count *</Text>
-                      <TextInput
-                        style={styles.input}
-                        placeholder="Enter touch count"
-                        placeholderTextColor="#9CA3AF"
-                        keyboardType="number-pad"
-                        maxLength={4}
-                        value={touchCount}
-                        onChangeText={setTouchCount}
-                        autoFocus
-                      />
-                    </View>
-
-                    <View style={styles.inputGroup}>
-                      <Text style={styles.inputLabel}>Duration (minutes)</Text>
-                      <TextInput
-                        style={styles.input}
-                        placeholder="Optional - for tempo tracking"
-                        placeholderTextColor="#9CA3AF"
-                        keyboardType="number-pad"
-                        value={durationMinutes}
-                        onChangeText={setDurationMinutes}
-                      />
-                      <Text style={styles.inputHint}>
-                        Adding duration helps track training intensity
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      style={[styles.saveButton, saving && styles.saveButtonDisabled]}
-                      onPress={handleSaveTouches}
-                      disabled={saving}
-                    >
-                      {saving ? (
-                        <ActivityIndicator color="#FFF" />
-                      ) : (
-                        <Text style={styles.saveButtonText}>Log Touches</Text>
-                      )}
-                    </TouchableOpacity>
-                  </>
-                  )
-                ) : (
-                  <>
-                    {loadingEditSessions ? (
-                      <ActivityIndicator color="#1f89ee" style={{ marginVertical: 24 }} />
-                    ) : editingSessionId ? (
-                      <>
-                        <Text style={styles.inputLabel}>New Touch Count</Text>
-                        <TextInput
-                          style={[styles.input, { marginBottom: 16 }]}
-                          keyboardType="number-pad"
-                          maxLength={4}
-                          value={editCount}
-                          onChangeText={setEditCount}
-                          autoFocus
-                        />
-                        <TouchableOpacity
-                          style={[styles.saveButton, editSaving && styles.saveButtonDisabled]}
-                          onPress={handleUpdateSession}
-                          disabled={editSaving}
-                        >
-                          {editSaving ? (
-                            <ActivityIndicator color="#FFF" />
-                          ) : (
-                            <Text style={styles.saveButtonText}>Save Changes</Text>
-                          )}
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={styles.cancelButton}
-                          onPress={() => { setEditingSessionId(null); setEditCount(''); }}
-                        >
-                          <Text style={styles.cancelButtonText}>← Back to sessions</Text>
-                        </TouchableOpacity>
-                      </>
-                    ) : editSessions.length === 0 ? (
-                      <Text style={[styles.inputHint, { textAlign: 'center', marginVertical: 24 }]}>
-                        No sessions found for this player.
-                      </Text>
-                    ) : (
-                      <View style={styles.editSessionList}>
-                        {editSessions.map((s) => (
-                          <TouchableOpacity
-                            key={s.id}
-                            style={styles.editSessionRow}
-                            onPress={() => { setEditingSessionId(s.id); setEditCount(String(s.touches_logged)); }}
-                          >
-                            <Text style={styles.editSessionDate}>{s.date}</Text>
-                            <Text style={styles.editSessionScore}>{s.touches_logged.toLocaleString()} touches</Text>
-                            <Ionicons name="pencil" size={16} color="#1f89ee" />
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    )}
-                  </>
-                )}
-
-                <TouchableOpacity style={styles.cancelButton} onPress={closeModal}>
-                  <Text style={styles.cancelButtonText}>Cancel</Text>
-                </TouchableOpacity>
-              </View>
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
-
-      <InactivePlayersModal
-        visible={inactiveModalVisible}
-        onClose={() => setInactiveModalVisible(false)}
-        players={nudgeModalPlayers}
-      />
     </SafeAreaView>
   );
 }
@@ -1193,51 +559,6 @@ const styles = StyleSheet.create({
   },
 
   // Tips Card
-  tipsCard: {
-    backgroundColor: '#FFF',
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  tipsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  tipsHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  tipsTitle: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#78909C',
-  },
-  tipDivider: {
-    height: 1,
-    backgroundColor: '#F3F4F6',
-    marginVertical: 10,
-  },
-  tipRow: {
-    gap: 3,
-  },
-  tipTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#1a1a2e',
-  },
-  tipBody: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#6B7280',
-    lineHeight: 18,
-  },
 
   removePlayerBtn: {
     paddingLeft: 4,
@@ -1375,108 +696,10 @@ const styles = StyleSheet.create({
   },
 
   // Attention Card
-  attentionCard: {
-    backgroundColor: '#FFFBEB',
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 16,
-    borderWidth: 2,
-    borderColor: '#FDE68A',
-  },
-  attentionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  attentionTitle: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#92400E',
-  },
-  attentionBadge: {
-    backgroundColor: '#F59E0B',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  attentionBadgeText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#FFF',
-  },
-  nudgeAllBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFF',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  nudgeAllBtnDisabled: {
-    opacity: 0.5,
-  },
-  nudgeAllBtnText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#92400E',
-  },
-  attentionSubtitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#B45309',
-    marginBottom: 12,
-  },
-  attentionList: {
-    gap: 8,
-  },
-  attentionPlayer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#FFF',
-    padding: 12,
-    borderRadius: 12,
-  },
-  attentionPlayerName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#1a1a2e',
-  },
-  attentionPlayerTime: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#F59E0B',
-  },
 
   // Player Rankings
   playerList: {
     marginBottom: 20,
-  },
-  nudgeAllHeaderBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#1f89ee',
-    borderRadius: 14,
-    paddingVertical: 13,
-    marginBottom: 16,
-    shadowColor: '#1f89ee',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  nudgeAllHeaderBtnDisabled: {
-    opacity: 0.6,
-  },
-  nudgeAllHeaderBtnText: {
-    fontSize: 15,
-    fontWeight: '900',
-    color: '#FFFFFF',
   },
   inactiveDivider: {
     flexDirection: 'row',
@@ -1505,139 +728,6 @@ const styles = StyleSheet.create({
   modalBackdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
-  },
-  modalContent: {
-    backgroundColor: '#FFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: 28,
-    paddingBottom: 40,
-    width: '100%',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  modalHeader: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '900',
-    marginTop: 12,
-    color: '#1a1a2e',
-    textAlign: 'center',
-  },
-  inputGroup: {
-    marginBottom: 16,
-  },
-  inputLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#1a1a2e',
-    marginBottom: 8,
-  },
-  input: {
-    backgroundColor: '#F5F7FA',
-    borderRadius: 12,
-    padding: 16,
-    width: '100%',
-    fontSize: 18,
-    borderWidth: 2,
-    borderColor: '#E5E7EB',
-    fontWeight: '700',
-    color: '#1a1a2e',
-  },
-  inputHint: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#9CA3AF',
-    marginTop: 6,
-  },
-  saveButton: {
-    backgroundColor: '#ffb724',
-    borderRadius: 16,
-    paddingVertical: 18,
-    paddingHorizontal: 24,
-    width: '100%',
-    alignItems: 'center',
-    marginTop: 8,
-    shadowColor: '#ffb724',
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  saveButtonDisabled: {
-    opacity: 0.6,
-  },
-  saveButtonText: {
-    color: '#fff',
-    fontWeight: '900',
-    fontSize: 17,
-    letterSpacing: 0.5,
-  },
-  cancelButton: {
-    marginTop: 12,
-    paddingVertical: 12,
-    width: '100%',
-    alignItems: 'center',
-  },
-  cancelButtonText: {
-    color: '#6B7280',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  modalTabs: {
-    flexDirection: 'row',
-    backgroundColor: '#F5F7FA',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 20,
-  },
-  modalTab: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  modalTabActive: {
-    backgroundColor: '#FFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  modalTabText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#9CA3AF',
-  },
-  modalTabTextActive: {
-    color: '#1a1a2e',
-  },
-  editSessionList: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  editSessionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F5F7FA',
-    borderRadius: 12,
-    padding: 14,
-    gap: 12,
-  },
-  editSessionDate: {
-    flex: 1,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#6B7280',
-  },
-  editSessionScore: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#1a1a2e',
   },
 
   // Cell info sheet
@@ -1695,16 +785,5 @@ const styles = StyleSheet.create({
     color: '#78909C',
     textTransform: 'uppercase',
     marginTop: 2,
-  },
-  cellInfoEditBtn: {
-    backgroundColor: '#F3F4F6',
-    borderRadius: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  cellInfoEditText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#6B7280',
   },
 });

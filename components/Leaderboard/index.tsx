@@ -1,9 +1,7 @@
-import InactivePlayersModal from '@/components/common/InactivePlayersModal';
 import PageHeader from '@/components/common/PageHeader';
 import { PAGE_BG } from '@/constants/colors';
 import { useChallengeNotifications } from '@/hooks/useChallengeNotifications';
 import { useCoachTeams } from '@/hooks/useCoachTeams';
-import { useInactivePlayers } from '@/hooks/useInactivePlayers';
 import { useJugglingLeaderboard } from '@/hooks/useJugglingLeaderboard';
 import {
   useClubTouchesLeaderboard,
@@ -51,14 +49,10 @@ const Leaderboard = ({ hideHeader = false }: { hideHeader?: boolean }) => {
   const openPlayer = (id: string) => router.push(`/player/${id}`);
   const [teamPickerVisible, setTeamPickerVisible] = useState(false);
   const [switchingTeam, setSwitchingTeam] = useState(false);
-  const [inactiveModalVisible, setInactiveModalVisible] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const { data: coachTeams = [] } = useCoachTeams(
     profile?.is_coach ? user?.id : undefined,
-  );
-  const { data: inactivePlayers = [] } = useInactivePlayers(
-    profile?.is_coach ? profile?.team_id : null,
   );
 
   const effectiveTeamId = profile?.team_id ?? undefined;
@@ -210,10 +204,6 @@ const Leaderboard = ({ hideHeader = false }: { hideHeader?: boolean }) => {
           title='Compete'
           showAvatar={true}
           avatarUrl={profile?.avatar_url}
-          hasNewCheers={profile?.is_coach ? inactivePlayers.length > 0 : false}
-          onNotificationPress={
-            profile?.is_coach ? () => setInactiveModalVisible(true) : undefined
-          }
           challengeNotifications={challengeNotifications}
           dark
         />
@@ -351,12 +341,6 @@ const Leaderboard = ({ hideHeader = false }: { hideHeader?: boolean }) => {
           />
         )}
       </ScrollView>
-
-      <InactivePlayersModal
-        visible={inactiveModalVisible}
-        onClose={() => setInactiveModalVisible(false)}
-        players={inactivePlayers}
-      />
     </View>
   );
 };

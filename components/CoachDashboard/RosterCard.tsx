@@ -1,12 +1,7 @@
-import CheerRow from '@/components/HomePage/CheerRow';
-import type { CoachChallenge } from '@/hooks/useCoachChallenges';
 import type { PlayerStats } from '@/hooks/useCoachTeamPlayers';
-import type { CheerData, ReactionType } from '@/hooks/useFeedCheers';
 import type { DaySessionMap } from '@/hooks/useTeamDailySessions';
 import { Ionicons } from '@expo/vector-icons';
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-
-const NUDGE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 interface RosterCardProps {
   player: PlayerStats;
@@ -15,19 +10,7 @@ interface RosterCardProps {
   isExpanded: boolean;
   onToggleExpand: () => void;
   onCellPress: (date: string) => void;
-  onLogPress: () => void;
-  onEditPress: () => void;
-  onChallengePress: () => void;
-  onRemovePress: () => void;
-  activeChallenge: CoachChallenge | undefined;
-  recentCompleted: CoachChallenge | undefined;
-  feedItemKey: string;
-  coachId: string;
-  cheerData: CheerData | undefined;
-  myReaction: ReactionType | undefined;
-  isPicked: boolean;
-  onTogglePick: () => void;
-  onNudge: () => void;
+  onViewProfile: () => void;
   isInactiveToday?: boolean;
 }
 
@@ -38,30 +21,9 @@ export default function RosterCard({
   isExpanded,
   onToggleExpand,
   onCellPress,
-  onLogPress,
-  onEditPress,
-  onChallengePress,
-  onRemovePress,
-  activeChallenge,
-  recentCompleted,
-  feedItemKey,
-  coachId,
-  cheerData,
-  myReaction,
-  isPicked,
-  onTogglePick,
-  onNudge,
+  onViewProfile,
   isInactiveToday,
 }: RosterCardProps) {
-  const hasActiveChallenge = !!activeChallenge;
-
-  const nudgedRecently =
-    !!player.last_nudged_at && Date.now() - new Date(player.last_nudged_at).getTime() < NUDGE_COOLDOWN_MS;
-
-  const nudgeHoursAgo = player.last_nudged_at
-    ? Math.max(0, Math.round((Date.now() - new Date(player.last_nudged_at).getTime()) / (60 * 60 * 1000)))
-    : null;
-
   return (
     <View style={[styles.card, isInactiveToday && styles.cardMuted]}>
       <TouchableOpacity style={styles.header} onPress={onToggleExpand} activeOpacity={0.7}>
@@ -122,49 +84,6 @@ export default function RosterCard({
         <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={16} color="#9CA3AF" />
       </TouchableOpacity>
 
-      {/* Action toolbar — Cheer stays outside the ScrollView since its
-          reaction picker pops up via absolute positioning and would get
-          clipped by the ScrollView's overflow bounds otherwise. */}
-      <View style={styles.actionRow}>
-        <CheerRow
-          feedItemKey={feedItemKey}
-          recipientId={player.id}
-          userId={coachId}
-          cheerData={cheerData}
-          myReaction={myReaction}
-          label="Cheer"
-          containerStyle={styles.cheerRowContainer}
-        />
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.scrollablePills}
-        >
-          <TouchableOpacity
-            style={[styles.pillBtn, isPicked && styles.pillBtnActive]}
-            onPress={onTogglePick}
-            hitSlop={6}
-          >
-            <Ionicons name={isPicked ? 'star' : 'star-outline'} size={14} color={isPicked ? '#D97706' : '#78909C'} />
-            <Text style={[styles.pillBtnText, isPicked && styles.pillBtnTextActive]}>Star</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.pillBtn, nudgedRecently && styles.pillBtnDisabled]}
-            onPress={onNudge}
-            disabled={nudgedRecently}
-            hitSlop={6}
-          >
-            <Ionicons name="notifications-outline" size={14} color={nudgedRecently ? '#D1D5DB' : '#78909C'} />
-            <Text style={[styles.pillBtnText, nudgedRecently && styles.pillBtnTextMuted]}>Nudge</Text>
-          </TouchableOpacity>
-        </ScrollView>
-      </View>
-      {nudgedRecently && nudgeHoursAgo !== null && (
-        <Text style={styles.nudgeHint}>Nudged {nudgeHoursAgo === 0 ? 'just now' : `${nudgeHoursAgo}h ago`}</Text>
-      )}
-
       {isExpanded && (
         <View style={styles.expandedRow}>
           <View style={styles.statChips}>
@@ -182,49 +101,10 @@ export default function RosterCard({
             </View>
           </View>
 
-          {activeChallenge && (
-            <View style={styles.challengeStrip}>
-              <Ionicons name="flag" size={13} color="#D97706" />
-              <Text style={styles.challengeStripText}>
-                {activeChallenge.accepted_at
-                  ? `🏃 ${activeChallenge.touches_target.toLocaleString()} touches — in progress · due ${activeChallenge.due_date}`
-                  : `⏳ ${activeChallenge.touches_target.toLocaleString()} touches — pending accept · due ${activeChallenge.due_date}`}
-              </Text>
-            </View>
-          )}
-          {!activeChallenge && recentCompleted && (
-            <View style={[styles.challengeStrip, styles.challengeStripDone]}>
-              <Ionicons name="checkmark-circle" size={13} color="#31af4d" />
-              <Text style={[styles.challengeStripText, styles.challengeStripTextDone]}>
-                ✅ {recentCompleted.touches_target.toLocaleString()} touches — completed{' '}
-                {new Date(recentCompleted.completed_at!).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.expandedActions}>
-            <TouchableOpacity style={styles.actionBtn} onPress={onLogPress}>
-              <Ionicons name="add-circle-outline" size={15} color="#1f89ee" />
-              <Text style={styles.actionBtnText}>Log</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.actionBtn} onPress={onEditPress}>
-              <Ionicons name="pencil-outline" size={15} color="#1f89ee" />
-              <Text style={styles.actionBtnText}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.actionBtn, hasActiveChallenge && styles.actionBtnDisabled]}
-              onPress={onChallengePress}
-            >
-              <Ionicons name="flag-outline" size={15} color={hasActiveChallenge ? '#B0BEC5' : '#1f89ee'} />
-              <Text style={[styles.actionBtnText, hasActiveChallenge && styles.actionBtnTextDisabled]}>
-                Challenge
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={[styles.actionBtn, styles.actionBtnDanger]} onPress={onRemovePress}>
-              <Ionicons name="trash-outline" size={15} color="#EF4444" />
-              <Text style={[styles.actionBtnText, styles.actionBtnTextDanger]}>Remove</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity style={styles.profileBtn} onPress={onViewProfile} activeOpacity={0.7}>
+            <Text style={styles.profileBtnText}>View profile</Text>
+            <Ionicons name="chevron-forward" size={14} color="#1f89ee" />
+          </TouchableOpacity>
         </View>
       )}
     </View>
@@ -322,56 +202,6 @@ const styles = StyleSheet.create({
   todayTouchesActive: {
     color: '#31af4d',
   },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
-  },
-  scrollablePills: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cheerRowContainer: {
-    paddingTop: 0,
-    paddingBottom: 0,
-  },
-  pillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 11,
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: '#B0BEC5',
-  },
-  pillBtnActive: {
-    borderColor: '#ffb724',
-    backgroundColor: '#FFF7E6',
-  },
-  pillBtnDisabled: {
-    opacity: 0.5,
-  },
-  pillBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#78909C',
-  },
-  pillBtnTextActive: {
-    color: '#D97706',
-  },
-  pillBtnTextMuted: {
-    color: '#D1D5DB',
-  },
-  nudgeHint: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#B0BEC5',
-    textAlign: 'right',
-    marginBottom: 4,
-  },
 
   // Expanded stats
   expandedRow: {
@@ -404,57 +234,19 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     color: '#1a1a2e',
   },
-  expandedActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    flex: 1,
+  profileBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
-    backgroundColor: '#EBF4FF',
-    borderRadius: 10,
-    paddingVertical: 8,
+    marginTop: 10,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: '#F0F7FF',
   },
-  actionBtnText: {
+  profileBtnText: {
     fontSize: 13,
     fontWeight: '700',
     color: '#1f89ee',
-  },
-  actionBtnDanger: {
-    backgroundColor: '#FEF2F2',
-  },
-  actionBtnTextDanger: {
-    color: '#EF4444',
-  },
-  actionBtnDisabled: {
-    backgroundColor: '#F3F4F6',
-  },
-  actionBtnTextDisabled: {
-    color: '#B0BEC5',
-  },
-  challengeStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFF3CD',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    marginBottom: 8,
-  },
-  challengeStripDone: {
-    backgroundColor: '#DCFCE7',
-  },
-  challengeStripText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#D97706',
-    flex: 1,
-  },
-  challengeStripTextDone: {
-    color: '#16a34a',
   },
 });
