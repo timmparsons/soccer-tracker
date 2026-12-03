@@ -1,4 +1,6 @@
+import InvitePlayersCard from '@/components/CoachDashboard/InvitePlayersCard';
 import RosterCard from '@/components/CoachDashboard/RosterCard';
+import SampleTeamPreview from '@/components/CoachDashboard/SampleTeamPreview';
 import InactivePlayersModal from '@/components/common/InactivePlayersModal';
 import NotificationBell from '@/components/common/NotificationBell';
 import CoachChallengeModal from '@/components/modals/CoachChallengeModal';
@@ -21,7 +23,8 @@ import { getLocalDate } from '@/utils/getLocalDate';
 import { Ionicons } from '@expo/vector-icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -40,6 +43,8 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const MAX_SESSION_TOUCHES = 9999;
+// Keep the invite banner above the roster until the team is this big
+const INVITE_BANNER_MAX_PLAYERS = 5;
 
 export default function CoachDashboard() {
   const insets = useSafeAreaInsets();
@@ -99,6 +104,22 @@ export default function CoachDashboard() {
     isLoading,
     refetch,
   } = useCoachTeamPlayers(profile?.team_id);
+
+  // Invite banner dismissal is remembered per team on this device
+  const [inviteBannerDismissed, setInviteBannerDismissed] = useState(true);
+  useEffect(() => {
+    if (!profile?.team_id) return;
+    AsyncStorage.getItem(`inviteBannerDismissed:${profile.team_id}`)
+      .then((v) => setInviteBannerDismissed(v === 'true'))
+      .catch(() => setInviteBannerDismissed(false));
+  }, [profile?.team_id]);
+
+  const dismissInviteBanner = () => {
+    setInviteBannerDismissed(true);
+    if (profile?.team_id) {
+      AsyncStorage.setItem(`inviteBannerDismissed:${profile.team_id}`, 'true').catch(() => {});
+    }
+  };
 
   // Stable player IDs for the week-grid session query
   const playerIds = useMemo(() => teamPlayers?.map((p) => p.id) ?? [], [teamPlayers]);
@@ -567,12 +588,16 @@ export default function CoachDashboard() {
           ) : (
             <Text style={styles.headerTitle}>{team?.name || 'My Team'}</Text>
           )}
-          <Text style={styles.headerSubtitle}>
-            {activePlayers}/{totalPlayers} active today
-            {playersHitTarget > 0 ? ` · ${playersHitTarget} hit target` : ''}
-            {teamAvgTpm > 0 ? ` · ${teamAvgTpm}/min` : ''}
-            {teamGameSpeedPct > 0 ? ` · ${teamGameSpeedPct}% game speed` : ''}
-          </Text>
+          {totalPlayers === 0 ? (
+            <Text style={styles.headerSubtitle}>Waiting for players to join</Text>
+          ) : (
+            <Text style={styles.headerSubtitle}>
+              {activePlayers}/{totalPlayers} active today
+              {playersHitTarget > 0 ? ` · ${playersHitTarget} hit target` : ''}
+              {teamAvgTpm > 0 ? ` · ${teamAvgTpm}/min` : ''}
+              {teamGameSpeedPct > 0 ? ` · ${teamGameSpeedPct}% game speed` : ''}
+            </Text>
+          )}
         </View>
         <View style={styles.headerRight}>
           <NotificationBell
@@ -594,6 +619,15 @@ export default function CoachDashboard() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         showsVerticalScrollIndicator={false}
       >
+        {team && totalPlayers > 0 && totalPlayers < INVITE_BANNER_MAX_PLAYERS && !inviteBannerDismissed && (
+          <InvitePlayersCard
+            team={team}
+            joinedCount={totalPlayers}
+            compact
+            onDismiss={dismissInviteBanner}
+          />
+        )}
+
         {/* Global nudge action — targets everyone with 0 touches today */}
         {inactiveTodayPlayers.length > 0 && (
           <TouchableOpacity
@@ -625,13 +659,12 @@ export default function CoachDashboard() {
               )}
               {inactiveTodayPlayers.map(renderPlayerCard)}
             </>
-          ) : (
-            <View style={styles.emptyState}>
-              <Ionicons name="people-outline" size={48} color="#D1D5DB" />
-              <Text style={styles.emptyStateText}>No players yet</Text>
-              <Text style={styles.emptyStateHint}>Add players from your Profile page</Text>
-            </View>
-          )}
+          ) : team ? (
+            <>
+              <InvitePlayersCard team={team} joinedCount={0} />
+              <SampleTeamPreview />
+            </>
+          ) : null}
         </View>
 
         {/* Needs attention */}
@@ -1462,24 +1495,6 @@ const styles = StyleSheet.create({
     color: '#9CA3AF',
     textTransform: 'uppercase',
     letterSpacing: 0.3,
-  },
-
-  // Empty State
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 40,
-  },
-  emptyStateText: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#9CA3AF',
-    marginTop: 12,
-  },
-  emptyStateHint: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#D1D5DB',
-    marginTop: 4,
   },
 
   // Modal
