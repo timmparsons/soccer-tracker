@@ -47,7 +47,7 @@ export default function InvitePlayersCard({
           <Text style={styles.bannerTitle}>{joinedLabel}</Text>
           <Text style={styles.bannerSub}>{`Team code ${team.code.toUpperCase()}`}</Text>
         </View>
-        <TouchableOpacity style={styles.bannerShareBtn} onPress={handleShare} activeOpacity={0.85}>
+        <TouchableOpacity style={styles.bannerShareBtn} onPress={openEmailInvites} activeOpacity={0.85}>
           <Text style={styles.bannerShareText}>Invite</Text>
         </TouchableOpacity>
         {onDismiss && (
