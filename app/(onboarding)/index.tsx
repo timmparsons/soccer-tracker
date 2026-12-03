@@ -564,6 +564,35 @@ function CreateAccountScreen({
             }
           }
           const pendingCode = await getPendingInvite();
+          // Still fill in a club or team the profile doesn't have yet. Overwriting
+          // is the risk, not filling blanks. A pending invite sets the team itself.
+          const { data: signedIn } = await supabase.auth.getUser();
+          const existingId = signedIn.user?.id;
+          if (existingId) {
+            const { data: existing } = await supabase
+              .from('profiles')
+              .select('club_id, team_id')
+              .eq('id', existingId)
+              .single();
+            const patch: { club_id?: string; team_id?: string } = {};
+            if (existing && !existing.club_id && (data.club || data.team?.club_id)) {
+              let clubId = data.club?.id ?? data.team?.club_id ?? null;
+              if (data.club && !data.club.id) {
+                clubId = await createClub
+                  .mutateAsync(data.club.name)
+                  .then((club) => club.id)
+                  .catch(() => data.team?.club_id ?? null);
+              }
+              if (clubId) patch.club_id = clubId;
+            }
+            const joiningTeam =
+              !isCoach && !pendingCode && existing && !existing.team_id ? data.team : null;
+            if (joiningTeam) patch.team_id = joiningTeam.id;
+            if (Object.keys(patch).length > 0) {
+              await supabase.from('profiles').update(patch).eq('id', existingId);
+              if (joiningTeam) notifyCoachOfJoin(joiningTeam, existingId);
+            }
+          }
           if (pendingCode) router.replace(`/join/${pendingCode}`);
           else onDone();
           return;
