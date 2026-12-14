@@ -49,7 +49,8 @@ describe('sessionHeadline', () => {
   it('leads with a lifetime milestone', () => {
     const result = sessionHeadline({ ...base, streak: 5, lifetimeMilestone: 100000 });
     expect(result.isMilestone).toBe(true);
-    expect(result.badge?.label).toBe('100,000 Touches');
+    expect(result.badge?.label).toBe('Milestone');
+    expect(result.message).not.toMatch(/\d/);
   });
 
   it('celebrates notable streaks without a streak badge', () => {

@@ -34,11 +34,6 @@ export interface TeamActivityItem {
 
 const FOCUS_LABELS = new Map(FOCUS_AREAS.map((a) => [a.key, a.label]));
 
-const touchesChip = (touches: number): FeedChip => ({
-  icon: 'football-outline',
-  label: `${touches.toLocaleString()} touches`,
-});
-
 // Sunday of the current week — matches the leaderboard and weekly goal.
 function currentWeekStart(): string {
   const d = new Date();
@@ -537,9 +532,9 @@ async function fetchActivityItems(
       avatarUrl: profile.avatar_url ?? null,
       message: pickForId(
         [
-          `${name} just broke their juggling record — ${recent.value} juggles!`,
-          `${name} smashed their juggling PB with ${recent.value}!`,
-          `${name} set a new juggling record — ${recent.value} juggles`,
+          `${name} just broke their juggling record!`,
+          `${name} smashed their juggling PB!`,
+          `${name} set a new juggling record`,
         ],
         dedupeId,
       ),
@@ -729,7 +724,6 @@ async function fetchActivityItems(
 
     const chips: FeedChip[] = [];
     if (stats.totalMinutes > 0) chips.push({ icon: 'time-outline', label: `${stats.totalMinutes} min` });
-    if (stats.totalTouches > 0) chips.push(touchesChip(stats.totalTouches));
 
     items.push({
       id,

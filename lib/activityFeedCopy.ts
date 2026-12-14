@@ -1,6 +1,6 @@
 // Activity feed headlines answer "what are my teammates doing?", not "who
-// logged the biggest number?" — touches/duration sit in the stat chips, and
-// raw totals only reach the headline for genuine lifetime milestones.
+// logged the biggest number?" — touch and juggle counts are self-reported and
+// easy to inflate, so they never appear in the feed, not even for milestones.
 
 export type FeedBadgeTone = 'blue' | 'green';
 
@@ -117,7 +117,7 @@ export interface SessionHeadline {
 // Drill names come from the `drills` table in title case, some with a
 // parenthetical suffix (e.g. "Bell Taps (Foundations)") or a leading "The"
 // (e.g. "The Hocus Pocus") — strip both and lowercase so the name reads
-// naturally mid-sentence ("50 reps of bell taps").
+// naturally mid-sentence ("some bell taps reps").
 export function cleanDrillName(name: string): string {
   return name
     .replace(/\s*\([^)]*\)\s*/g, '')
@@ -132,17 +132,16 @@ export function sessionHeadline(input: SessionHeadlineInput): SessionHeadline {
   const { name, id, totalMinutes, sessionCount, focusArea, topDrill, streak, daysThisWeek } = input;
 
   if (input.lifetimeMilestone) {
-    const x = input.lifetimeMilestone.toLocaleString();
     return {
       message: pickForId(
         [
-          `${name} just crossed ${x} lifetime touches`,
-          `${name} joined the ${x} club`,
-          `${name} just hit ${x} lifetime touches`,
+          `${name} just hit a lifetime touches milestone`,
+          `${name} reached a new touches milestone`,
+          `${name} just unlocked a new touches milestone`,
         ],
         id,
       ),
-      badge: { label: `${x} Touches`, tone: 'blue', icon: 'trophy' },
+      badge: { label: 'Milestone', tone: 'blue', icon: 'trophy' },
       isMilestone: true,
     };
   }
@@ -187,9 +186,9 @@ export function sessionHeadline(input: SessionHeadlineInput): SessionHeadline {
     return {
       message: pickForId(
         [
-          `${name} banged out ${topDrill.count} reps of ${drillName}`,
-          `${name} put in ${topDrill.count} reps of ${drillName}`,
-          `${name} knocked out ${topDrill.count} reps of ${drillName}`,
+          `${name} put in some ${drillName} reps`,
+          `${name} worked on ${drillName}`,
+          `${name} got some ${drillName} work in`,
         ],
         id,
       ),
