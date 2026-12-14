@@ -22,6 +22,7 @@ import { track } from '@/lib/analytics';
 import { supabase } from '@/lib/supabase';
 import { getDisplayName } from '@/utils/getDisplayName';
 import { getLocalDate } from '@/utils/getLocalDate';
+import { nextScanCue, nextScanDelayMs, ScanCue } from '@/utils/scanningCue';
 import { MAX_SESSION_TOUCHES, MAX_DAILY_TOUCHES, getTodayTouchTotal } from '@/lib/touchLimits';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -38,6 +39,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -48,6 +50,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 
 const FREE_TIMER_SECONDS = new Set([60, 300]); // 1 min + 5 min
+const SCANNING_MODE_KEY = 'scanningModeEnabled';
 
 const TrainPage = () => {
   const { data: user } = useUser();
@@ -94,6 +97,8 @@ const TrainPage = () => {
   const timerNotificationIdRef = useRef<string | null>(null);
   const whistlePlayedRef = useRef<boolean>(false);
   const [hasStartedTimer, setHasStartedTimer] = useState(false);
+  const [scanningMode, setScanningMode] = useState(false);
+  const [scanCue, setScanCue] = useState<ScanCue | null>(null);
 
   // Pre-start countdown (10..1,GO) shown once before the free-practice timer
   // actually begins counting down — reuses the same lead-in as the Daily
@@ -135,6 +140,31 @@ const TrainPage = () => {
       whistleSoundRef.current?.unloadAsync();
     };
   }, []);
+
+  // Remember the scanning toggle between sessions
+  useEffect(() => {
+    AsyncStorage.getItem(SCANNING_MODE_KEY).then((v) => setScanningMode(v === 'true'));
+  }, []);
+
+  const toggleScanningMode = (value: boolean) => {
+    setScanningMode(value);
+    AsyncStorage.setItem(SCANNING_MODE_KEY, String(value));
+  };
+
+  // Scanning cues — new colour + number at random 2–5s intervals while running
+  useEffect(() => {
+    if (!scanningMode || !timerRunning) return;
+    let timeout: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timeout = setTimeout(() => {
+        setScanCue((prev) => nextScanCue(prev));
+        schedule();
+      }, nextScanDelayMs());
+    };
+    setScanCue((prev) => prev ?? nextScanCue(null));
+    schedule();
+    return () => clearTimeout(timeout);
+  }, [scanningMode, timerRunning]);
 
   // Show Vinnie's game-speed pep talk once per day on first visit to Train.
   useEffect(() => {
@@ -217,6 +247,7 @@ const TrainPage = () => {
     stopTimer();
     preTimer.reset();
     setHasStartedTimer(false);
+    setScanCue(null);
     pausedRemainingRef.current = freeTimerDuration;
     setTimeRemaining(freeTimerDuration);
   }, [stopTimer, preTimer, freeTimerDuration]);
@@ -265,6 +296,7 @@ const TrainPage = () => {
             whistleSoundRef.current?.replayAsync();
           }
           setShowTimerModal(false);
+          setScanCue(null);
           setShowScoreConfirm(false);
           setScoreSessionFocus(null);
           setShowScoreModal(true);
@@ -366,6 +398,7 @@ const TrainPage = () => {
     stopTimer();
     preTimer.reset();
     setHasStartedTimer(false);
+    setScanCue(null);
     setShowTimerModal(false);
     setTimeRemaining(0);
   };
@@ -388,6 +421,12 @@ const TrainPage = () => {
       </View>
     );
   }
+
+  const showScanCue = scanningMode && timerRunning && scanCue !== null;
+  const timerBg = showScanCue
+    ? scanCue.color
+    : hasStartedTimer && preTimer.status !== 'countdown' ? '#1a1a2e' : '#FFFFFF';
+  const timerFg = showScanCue ? scanCue.textColor : '#FFF';
 
   const todayTouches = touchStats?.today_touches || 0;
   const dailyTarget = touchStats?.daily_target || 1000;
@@ -492,7 +531,7 @@ const TrainPage = () => {
               <Ionicons name='timer' size={22} color='#1f89ee' />
             </View>
             <Text style={styles.launchTitle}>Free Play</Text>
-            <Text style={styles.launchSubtitle}>Custom timer, any duration</Text>
+            <Text style={styles.launchSubtitle}>Custom timer + scanning mode</Text>
           </TouchableOpacity>
         </View>
 
@@ -554,7 +593,7 @@ const TrainPage = () => {
         <View
           style={[
             styles.timerModal,
-            { backgroundColor: hasStartedTimer && preTimer.status !== 'countdown' ? '#1a1a2e' : '#FFFFFF' },
+            { backgroundColor: timerBg },
           ]}
         >
           <TouchableOpacity
@@ -565,7 +604,7 @@ const TrainPage = () => {
             <Ionicons
               name='close'
               size={28}
-              color={hasStartedTimer && preTimer.status !== 'countdown' ? '#FFF' : '#78909C'}
+              color={hasStartedTimer && preTimer.status !== 'countdown' ? timerFg : '#78909C'}
             />
           </TouchableOpacity>
 
@@ -581,9 +620,27 @@ const TrainPage = () => {
                 {preTimer.countdownValue}
               </Text>
             </View>
+          ) : showScanCue ? (
+            <View style={styles.scanContent}>
+              <Text style={[styles.scanTime, { color: timerFg }]}>{formatTime(timeRemaining)}</Text>
+              <Text style={[styles.scanNumber, { color: timerFg }]}>{scanCue.number}</Text>
+              <View style={styles.timerControlButtons}>
+                <TouchableOpacity style={styles.timerSecondaryButton} onPress={resetTimer}>
+                  <Ionicons name='refresh' size={20} color={timerFg} />
+                  <Text style={[styles.timerSecondaryText, { color: timerFg }]}>Reset</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.timerStartPauseButton} onPress={pauseResumeTimer}>
+                  <Ionicons name='pause' size={30} color={scanCue.color} />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.timerSecondaryButton} onPress={cancelTimer}>
+                  <Ionicons name='stop' size={20} color={timerFg} />
+                  <Text style={[styles.timerSecondaryText, { color: timerFg }]}>Stop</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
           ) : hasStartedTimer ? (
             <View style={styles.timerContent}>
-              <Text style={styles.timerActiveLabel}>Free Practice</Text>
+              <Text style={styles.timerActiveLabel}>{scanningMode ? 'Scanning' : 'Free Practice'}</Text>
               <Text style={styles.timerActiveTime}>{formatTime(timeRemaining)}</Text>
               <Text style={styles.timerActiveSubtext}>
                 {timerRunning ? 'remaining' : 'paused'}
@@ -625,7 +682,11 @@ const TrainPage = () => {
           ) : (
             <View style={styles.timerContent}>
               <Text style={styles.timerReadyLabel}>Free Practice</Text>
-              <Text style={styles.timerReadySubtitle}>Get as many touches as you can!</Text>
+              <Text style={styles.timerReadySubtitle}>
+                {scanningMode
+                  ? 'Keep your head up — call out the colour and number'
+                  : 'Get as many touches as you can!'}
+              </Text>
               <Text style={styles.timerReadyTime}>{formatTime(timeRemaining)}</Text>
 
               <TouchableOpacity
@@ -768,6 +829,20 @@ const TrainPage = () => {
             <Text style={styles.timerPickerSubtitle}>
               Choose a duration for your session
             </Text>
+
+            <View style={styles.scanToggleRow}>
+              <View style={styles.scanToggleText}>
+                <Text style={styles.scanToggleTitle}>Scanning mode</Text>
+                <Text style={styles.scanToggleSubtitle}>
+                  Screen flashes a colour and number at random. Look up and call both out.
+                </Text>
+              </View>
+              <Switch
+                value={scanningMode}
+                onValueChange={toggleScanningMode}
+                trackColor={{ true: '#1f89ee', false: '#E5E7EB' }}
+              />
+            </View>
 
             <View style={styles.timerOptionsGrid}>
               {TIMER_OPTIONS.map((option) => {
@@ -1211,6 +1286,51 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: 'rgba(255, 255, 255, 0.7)',
+  },
+
+  // SCANNING MODE — full-screen colour cue while the timer runs
+  scanContent: {
+    flex: 1,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 80,
+    paddingBottom: 60,
+  },
+  scanTime: {
+    fontSize: 28,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  scanNumber: {
+    fontSize: 280,
+    fontWeight: '900',
+    lineHeight: 300,
+  },
+  scanToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#F5F8FB',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 24,
+  },
+  scanToggleText: {
+    flex: 1,
+  },
+  scanToggleTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1a1a2e',
+    marginBottom: 2,
+  },
+  scanToggleSubtitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#78909C',
   },
 
   // SCORE MODAL
