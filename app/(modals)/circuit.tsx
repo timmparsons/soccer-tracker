@@ -1,5 +1,6 @@
 import CircuitRunnerModal from '@/components/modals/CircuitRunnerModal';
 import { useWorkoutLibrary } from '@/hooks/useWorkouts';
+import { useProfile } from '@/hooks/useProfile';
 import { useUser } from '@/hooks/useUser';
 import { track } from '@/lib/analytics';
 import { useQueryClient } from '@tanstack/react-query';
@@ -10,6 +11,7 @@ import { ActivityIndicator, View } from 'react-native';
 export default function CircuitScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: user } = useUser();
+  const { data: profile } = useProfile(user?.id);
   const router = useRouter();
   const queryClient = useQueryClient();
   const { workouts, isLoading } = useWorkoutLibrary();
@@ -28,7 +30,7 @@ export default function CircuitScreen() {
     queryClient.invalidateQueries({ queryKey: ['challenge-completions', user.id] });
   };
 
-  if (isLoading || !workout || !user?.id) {
+  if (isLoading || !workout || !user?.id || !profile) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFF' }}>
         <ActivityIndicator size='large' color='#1f89ee' />
@@ -44,6 +46,7 @@ export default function CircuitScreen() {
       steps={workout.steps}
       profileId={user.id}
       onCompleted={handleCompleted}
+      logTouches={!profile?.is_coach}
     />
   );
 }

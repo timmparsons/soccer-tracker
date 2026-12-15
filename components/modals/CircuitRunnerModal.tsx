@@ -32,6 +32,8 @@ interface Props {
   steps: DailyChallengeStep[];
   profileId: string;
   onCompleted: () => void;
+  // false for coaches running a circuit with their team — nothing is logged
+  logTouches?: boolean;
 }
 
 type RunnerState = 'ready' | 'countdown' | 'running' | 'earlyExit' | 'done';
@@ -57,7 +59,7 @@ function buildPhases(steps: DailyChallengeStep[], durationSeconds: number): Inte
   return steps.map((step) => ({ label: stepLabel(step), seconds: stationSeconds, cueSound: 'work' }));
 }
 
-const CircuitRunnerModal = ({ visible, onClose, workout, steps, profileId, onCompleted }: Props) => {
+const CircuitRunnerModal = ({ visible, onClose, workout, steps, profileId, onCompleted, logTouches = true }: Props) => {
   const [state, setState] = useState<RunnerState>('ready');
   useKeepAwakeWhen(visible && (state === 'countdown' || state === 'running'), 'circuit');
   const [saving, setSaving] = useState(false);
@@ -86,6 +88,10 @@ const CircuitRunnerModal = ({ visible, onClose, workout, steps, profileId, onCom
 
   const handleComplete = async () => {
     whistleSoundRef.current?.replayAsync();
+    if (!logTouches) {
+      setState('done');
+      return;
+    }
     setSaving(true);
     try {
       const credited = await creditedTouches(profileId, totalTouches);
@@ -101,6 +107,14 @@ const CircuitRunnerModal = ({ visible, onClose, workout, steps, profileId, onCom
   };
 
   const handleClosePress = () => {
+    if (state === 'running' && !logTouches) {
+      timer.pause();
+      Alert.alert('End circuit?', "You haven't finished all the stations.", [
+        { text: 'Keep Going', style: 'cancel', onPress: () => timer.start() },
+        { text: 'End', style: 'destructive', onPress: handleClose },
+      ]);
+      return;
+    }
     if (state === 'running') {
       timer.pause();
       Alert.alert(
@@ -319,9 +333,11 @@ const CircuitRunnerModal = ({ visible, onClose, workout, steps, profileId, onCom
         {state === 'done' && (
           <View style={styles.content}>
             <Text style={styles.doneLabel}>CIRCUIT COMPLETE</Text>
-            <Text style={styles.doneTouches}>
-              {saving ? 'Saving…' : `+${loggedTouches.toLocaleString()} touches logged`}
-            </Text>
+            {logTouches && (
+              <Text style={styles.doneTouches}>
+                {saving ? 'Saving…' : `+${loggedTouches.toLocaleString()} touches logged`}
+              </Text>
+            )}
             <Text style={styles.doneSubtext}>Nice work — come back and run it again anytime.</Text>
             <TouchableOpacity style={styles.doneButton} onPress={handleClose} activeOpacity={0.8}>
               <Text style={styles.doneButtonText}>Done</Text>

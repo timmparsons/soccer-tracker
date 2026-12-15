@@ -1,6 +1,7 @@
 import InvitePlayersCard from '@/components/CoachDashboard/InvitePlayersCard';
 import RosterCard from '@/components/CoachDashboard/RosterCard';
 import SampleTeamPreview from '@/components/CoachDashboard/SampleTeamPreview';
+import TrainingToolsCard from '@/components/CoachDashboard/TrainingToolsCard';
 import { PlayerStats, useCoachTeamPlayers } from '@/hooks/useCoachTeamPlayers';
 import { useCoachTeams } from '@/hooks/useCoachTeams';
 import { useProfile } from '@/hooks/useProfile';
@@ -260,6 +261,8 @@ export default function CoachDashboard() {
             onDismiss={dismissInviteBanner}
           />
         )}
+
+        <TrainingToolsCard />
 
         {/* Roster */}
         <View style={styles.playerList}>

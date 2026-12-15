@@ -3,6 +3,7 @@ import { useChallengeTimer } from '@/hooks/useChallengeTimer';
 import { IntervalPhase, useIntervalTimer } from '@/hooks/useIntervalTimer';
 import { useTabataSession } from '@/hooks/useTabataSession';
 import { useKeepAwakeWhen } from '@/hooks/useKeepAwakeWhen';
+import { useProfile } from '@/hooks/useProfile';
 import { useUser } from '@/hooks/useUser';
 import { supabase } from '@/lib/supabase';
 import { track } from '@/lib/analytics';
@@ -39,10 +40,13 @@ function buildTabataPhases(): IntervalPhase[] {
 }
 const PHASES = buildTabataPhases();
 
-type RunnerState = 'ready' | 'countdown' | 'running' | 'scoreEntry' | 'results';
+type RunnerState = 'ready' | 'countdown' | 'running' | 'scoreEntry' | 'results' | 'finished';
 
 export default function TabataScreen() {
   const { data: user } = useUser();
+  const { data: profile } = useProfile(user?.id);
+  // Coaches run the burst for their team at training — nothing is logged
+  const isCoach = profile?.is_coach === true;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabataSession = useTabataSession(user?.id);
@@ -92,8 +96,8 @@ export default function TabataScreen() {
 
   const finishSession = useCallback(() => {
     whistleSoundRef.current?.replayAsync();
-    setState('scoreEntry');
-  }, []);
+    setState(isCoach ? 'finished' : 'scoreEntry');
+  }, [isCoach]);
 
   const handlePhaseChange = useCallback((phase: IntervalPhase) => {
     Vibration.vibrate(phase.cueSound === 'work' ? 150 : 80);
@@ -125,6 +129,12 @@ export default function TabataScreen() {
     roundsCompletedRef.current = 0;
     setState('countdown');
     preTimer.start();
+  };
+
+  const handleRunAgain = () => {
+    timer.reset();
+    preTimer.reset();
+    handleStart();
   };
 
   const handleStop = () => {
@@ -251,6 +261,20 @@ export default function TabataScreen() {
             activeOpacity={0.85}
           >
             <Text style={styles.startButtonText}>{submitting ? 'Saving…' : 'Save Score'}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {state === 'finished' && (
+        <View style={styles.content}>
+          <Text style={styles.doneLabel}>BURST COMPLETE</Text>
+          <Text style={styles.subtitle}>{roundsCompletedRef.current} of {ROUNDS} rounds completed</Text>
+          <TouchableOpacity style={styles.startButton} onPress={handleRunAgain} activeOpacity={0.85}>
+            <Ionicons name='refresh' size={22} color='#FFF' />
+            <Text style={styles.startButtonText}>Run Again</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.doneButton} onPress={() => router.back()} activeOpacity={0.8}>
+            <Text style={styles.doneButtonText}>Done</Text>
           </TouchableOpacity>
         </View>
       )}
