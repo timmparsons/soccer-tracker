@@ -2,6 +2,7 @@ import ChallengesCard from '@/components/HomePage/ChallengesCard';
 import FreePlayTimer from '@/components/FreePlayTimer';
 import PageHeader from '@/components/common/PageHeader';
 import { PAGE_BG } from '@/constants/colors';
+import { FOCUS_AREAS } from '@/constants/focusAreas';
 import BadgeEarnedModal from '@/components/modals/BadgeEarnedModal';
 import ConfirmSubmitCard, { computePace, SUSPICIOUS_TOUCHES_PER_SEC } from '@/components/modals/ConfirmSubmitCard';
 import LogSessionModal from '@/components/modals/LogSessionModal';
@@ -70,6 +71,7 @@ const TrainPage = () => {
   const [earnedBadges, setEarnedBadges] = useState<string[]>([]);
   const [showBadgeModal, setShowBadgeModal] = useState(false);
   const [scoreSessionFocus, setScoreSessionFocus] = useState<SessionFocus | null>(null);
+  const [scoreFocusAreas, setScoreFocusAreas] = useState<string[]>([]);
   const { data: allBadges = [] } = useAllBadges();
   // Show Vinnie's game-speed pep talk once per day on first visit to Train.
   useEffect(() => {
@@ -163,12 +165,14 @@ const TrainPage = () => {
         duration_minutes: durationMinutes,
         date: today,
         training_focus: scoreSessionFocus,
+        focus_areas: scoreFocusAreas.length > 0 ? scoreFocusAreas : null,
         is_game_speed: scoreSessionFocus === 'match_pace',
       });
 
       if (error) throw error;
 
       setScoreInput('');
+      setScoreFocusAreas([]);
       setShowScoreModal(false);
       setFreeTimerDuration(0);
       handleSessionLogged();
@@ -397,12 +401,40 @@ const TrainPage = () => {
                 />
               </View>
 
+              <View style={styles.focusSection}>
+                <Text style={styles.focusLabel}>
+                  What did you work on? <Text style={styles.focusOptional}>(optional)</Text>
+                </Text>
+                <View style={styles.pillsRow}>
+                  {FOCUS_AREAS.map((area) => {
+                    const active = scoreFocusAreas.includes(area.key);
+                    return (
+                      <TouchableOpacity
+                        key={area.key}
+                        style={[styles.pill, active && styles.pillActive]}
+                        onPress={() =>
+                          setScoreFocusAreas((prev) =>
+                            active ? prev.filter((k) => k !== area.key) : [...prev, area.key],
+                          )
+                        }
+                        activeOpacity={0.7}
+                      >
+                        <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                          {area.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
               <View style={styles.scoreModalButtons}>
                 <TouchableOpacity
                   style={styles.skipButton}
                   onPress={() => {
                     setShowScoreModal(false);
                     setScoreInput('');
+                    setScoreFocusAreas([]);
                     setShowScoreConfirm(false);
                     setScoreSessionFocus(null);
                   }}
@@ -721,6 +753,45 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     borderWidth: 2,
     borderColor: '#E0E0E0',
+  },
+  focusSection: {
+    marginBottom: 24,
+  },
+  focusLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1a1a2e',
+    marginBottom: 8,
+  },
+  focusOptional: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#78909C',
+  },
+  pillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  pill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    backgroundColor: '#F0F2F5',
+    borderWidth: 1.5,
+    borderColor: '#DDE1E7',
+  },
+  pillActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#1f89ee',
+  },
+  pillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#78909C',
+  },
+  pillTextActive: {
+    color: '#1f89ee',
   },
   scoreModalButtons: {
     flexDirection: 'row',
