@@ -207,6 +207,20 @@ h2.section-title { font-size: 34px; font-weight: 900; letter-spacing: -0.4px; ma
 .cta-band p { font-size: 17px; color: #d8eafc; margin-bottom: 28px; max-width: 520px; margin-left: auto; margin-right: auto; }
 @media (max-width: 720px) { .cta-band h2 { font-size: 25px; } }
 
+/* SUBSTACK CARD */
+section.substack { padding-top: 0; padding-bottom: 0; }
+.substack-card {
+  display: block; border: 1px solid #e3e8ee; border-radius: var(--radius);
+  padding: 32px; color: var(--dark); transition: border-color 0.15s, box-shadow 0.15s;
+}
+.substack-card:hover { text-decoration: none; border-color: #cdd6e0; box-shadow: 0 6px 20px rgba(26, 26, 46, 0.06); }
+.substack-kicker { display: block; font-size: 14px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; color: var(--muted); margin-bottom: 12px; }
+.substack-card h2 { font-size: 30px; font-weight: 900; letter-spacing: -0.4px; margin-bottom: 12px; }
+.substack-card p { font-size: 16.5px; line-height: 1.65; margin-bottom: 16px; }
+.substack-more { font-size: 16px; font-weight: 600; color: var(--muted); }
+.substack-card:hover .substack-more { color: var(--blue); }
+@media (max-width: 720px) { .substack-card { padding: 24px 20px; } .substack-card h2 { font-size: 24px; } }
+
 /* FOOTER */
 .site-footer { background: var(--dark); color: #aab6c6; padding: 56px 0 32px; margin-top: 72px; }
 .site-footer .cols {
