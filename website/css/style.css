@@ -222,14 +222,11 @@ h2.section-title { font-size: 34px; font-weight: 900; letter-spacing: -0.4px; ma
 .site-footer .social-icons a:hover { color: #fff; }
 .site-footer .legal { border-top: 1px solid #2b2b45; padding-top: 24px; font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .site-footer .legal a { display: inline; margin: 0 0 0 18px; }
-.site-footer .substack-card {
-  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-  border: 1px solid #2b2b45; border-radius: 12px; padding: 14px 18px; margin-bottom: 28px;
-}
-.site-footer .substack-card:hover { border-color: #3d3d5e; }
-.substack-kicker { color: #fff; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; white-space: nowrap; }
-.substack-text { flex: 1; min-width: 220px; font-size: 13px; }
-.substack-more { font-size: 13px; font-weight: 700; color: var(--orange); white-space: nowrap; }
+.site-footer .crosspromo { border-top: 1px solid #2b2b45; padding: 24px 0; }
+.site-footer .crosspromo h5 { color: #fff; font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+.site-footer .crosspromo p { font-size: 14px; margin-bottom: 10px; max-width: 640px; }
+.site-footer .crosspromo a { display: inline-block; color: #fff; font-weight: 600; margin-bottom: 0; }
+.site-footer .crosspromo a:hover { color: var(--orange); }
 @media (max-width: 720px) { .site-footer .cols { grid-template-columns: 1fr 1fr; } }
 
 /* ===== GUIDE / ARTICLE PAGES ===== */
