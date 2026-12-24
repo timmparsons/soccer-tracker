@@ -3,6 +3,7 @@ import { type Email, lastFullWeek, recapEmail, welcomeEmail } from './content.ts
 import { calculateStreak } from './streak.ts';
 
 // Cron: POST { job: 'welcome' | 'recap', dryRun?: boolean } with x-cron-secret.
+// { job, sampleTo: 'you@example.com' } sends one made-up example there instead.
 // Unsubscribe: POST ?unsubscribe=TOKEN, from website/unsubscribe or a mail app's
 // one-click button. GET does nothing, because mail scanners open every link.
 
@@ -199,6 +200,53 @@ async function buildRecap(todayStr: string): Promise<Outgoing[]> {
   });
 }
 
+const postToResend = (key: string, batch: Outgoing[]) =>
+  fetch('https://api.resend.com/emails/batch', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      batch.map((o) => ({
+        from: FROM,
+        to: [o.to],
+        reply_to: REPLY_TO,
+        ...o.email,
+        headers: {
+          'List-Unsubscribe': `<${Deno.env.get('SUPABASE_URL')}/functions/v1/send-emails?unsubscribe=${o.token}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        },
+      })),
+    ),
+  });
+
+async function sendSample(job: 'welcome' | 'recap', to: string) {
+  const key = Deno.env.get('RESEND_API_KEY');
+  if (!key) throw new Error('RESEND_API_KEY is not set');
+  // A real unsubscribe link if the address has an account, a dead one if not
+  const user = (await fetchUsers()).find((u) => u.email.toLowerCase() === to.toLowerCase());
+  const token = (user && (await fetchTokens([user.id])).get(user.id)) || '00000000-0000-0000-0000-000000000000';
+  const names = { playerName: 'Sam Jones', parentName: 'Alex Jones' };
+  const email = job === 'welcome'
+    ? welcomeEmail(names, unsubscribeUrl(token))
+    : recapEmail(
+      {
+        ...names,
+        touches: 4250,
+        prevTouches: 3600,
+        isFirstWeek: false,
+        daysTrained: 5,
+        goalDays: 4,
+        streak: 9,
+        teamName: 'Rovers U12',
+        teamTouches: [6100, 4250, 3900, 2000, 0],
+      },
+      unsubscribeUrl(token),
+    )!;
+  const res = await postToResend(key, [{ userId: '', to, token, email }]);
+  const body = await res.text();
+  if (!res.ok) console.error('Resend error', res.status, body);
+  return json({ ok: res.ok, hasAccount: !!user, resend: body }, res.ok ? 200 : 502);
+}
+
 // Claims each email in email_log before sending, so a rerun can't double-send
 async function send(kind: string, period: string, outgoing: Outgoing[]) {
   const key = Deno.env.get('RESEND_API_KEY');
@@ -220,22 +268,7 @@ async function send(kind: string, period: string, outgoing: Outgoing[]) {
     const batch = outgoing.slice(i, i + 100).filter((o) => ids.includes(o.userId));
     if (batch.length === 0) continue;
 
-    const res = await fetch('https://api.resend.com/emails/batch', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        batch.map((o) => ({
-          from: FROM,
-          to: [o.to],
-          reply_to: REPLY_TO,
-          ...o.email,
-          headers: {
-            'List-Unsubscribe': `<${Deno.env.get('SUPABASE_URL')}/functions/v1/send-emails?unsubscribe=${o.token}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          },
-        })),
-      ),
-    });
+    const res = await postToResend(key, batch);
     if (res.ok) {
       sent += batch.length;
     } else {
@@ -266,10 +299,14 @@ Deno.serve(async (req) => {
   const secret = Deno.env.get('EMAIL_CRON_SECRET');
   if (!secret || req.headers.get('x-cron-secret') !== secret) return json({ error: 'Unauthorized' }, 401);
 
-  const { job, dryRun } = await req.json().catch(() => ({}));
+  const { job, dryRun, sampleTo } = await req.json().catch(() => ({}));
   if (job !== 'welcome' && job !== 'recap') return json({ error: 'Unknown job' }, 400);
 
   try {
+    if (sampleTo !== undefined) {
+      if (typeof sampleTo !== 'string' || !sampleTo.includes('@')) return json({ error: 'Bad sampleTo' }, 400);
+      return await sendSample(job, sampleTo);
+    }
     const todayStr = new Date().toISOString().slice(0, 10);
     const outgoing = job === 'welcome' ? await buildWelcome() : await buildRecap(todayStr);
     if (dryRun) {
