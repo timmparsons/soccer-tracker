@@ -1,0 +1,94 @@
+import { calculateStreak } from '@/lib/streak';
+import {
+  lastFullWeek,
+  recapEmail,
+  teamLines,
+  welcomeEmail,
+  type RecapStats,
+} from '@/supabase/functions/send-emails/content';
+import { calculateStreak as emailStreak } from '@/supabase/functions/send-emails/streak';
+
+const URL = 'https://mastertouch.app/unsubscribe/?t=abc';
+
+const stats = (over: Partial<RecapStats> = {}): RecapStats => ({
+  playerName: 'Sam Jones',
+  parentName: null,
+  touches: 2000,
+  prevTouches: 1500,
+  isFirstWeek: false,
+  daysTrained: 4,
+  goalDays: 4,
+  streak: 6,
+  teamName: 'Rovers',
+  teamTouches: [5000, 4000, 3000, 2000, 1000, 0],
+  ...over,
+});
+
+describe('lastFullWeek', () => {
+  it.each(['2026-12-27', '2026-12-30', '2027-01-02'])('returns the finished Sun–Sat week on %s', (today) => {
+    expect(lastFullWeek(today)).toEqual({
+      start: '2026-12-20',
+      end: '2026-12-26',
+      prevStart: '2026-12-13',
+      prevEnd: '2026-12-19',
+    });
+  });
+});
+
+describe('teamLines', () => {
+  it('shows the gap instead of the rank outside the top 3', () => {
+    const text = teamLines(stats()).join(' ');
+    expect(text).toContain('1,001 more touches would have moved up a spot');
+    expect(text).not.toMatch(/4th|on the team/);
+  });
+
+  it('shows a top-3 rank', () => {
+    expect(teamLines(stats({ touches: 4000 })).join(' ')).toContain('2nd on the team');
+  });
+
+  it('never announces a last-place finish, even in the top 3', () => {
+    expect(teamLines(stats({ touches: 1000, teamTouches: [3000, 1000] })).join(' ')).not.toContain('2nd');
+  });
+
+  it('says nothing when no teammate trained', () => {
+    expect(teamLines(stats({ teamTouches: [2000, 0, 0] }))).toEqual([]);
+  });
+});
+
+describe('recapEmail', () => {
+  it('greets the parent but talks about the player', () => {
+    const email = recapEmail(stats({ parentName: 'Alex Jones' }), URL)!;
+    expect(email.text).toContain('Hi Alex,');
+    expect(email.subject).toBe("Sam's week: 2,000 touches");
+    expect(email.text).toContain(URL);
+  });
+
+  it('nudges after one empty week, then goes quiet', () => {
+    expect(recapEmail(stats({ touches: 0, daysTrained: 0 }), URL)!.subject).toContain('clean slate');
+    expect(recapEmail(stats({ touches: 0, daysTrained: 0, prevTouches: 0 }), URL)).toBeNull();
+  });
+
+  it('does not imply a new player took time off', () => {
+    expect(recapEmail(stats({ prevTouches: 0, isFirstWeek: true }), URL)!.text).toContain('First week on the board');
+  });
+
+  it('escapes names in the html', () => {
+    const { html } = recapEmail(stats({ playerName: '<b>x</b>', teamName: '<i>T</i>' }), URL)!;
+    expect(html).not.toMatch(/<b>x|<i>T/);
+  });
+});
+
+it('welcome thanks a parent for signing up their child', () => {
+  expect(welcomeEmail({ playerName: 'Sam Jones', parentName: 'Alex' }, URL).text).toContain('signing Sam up');
+});
+
+it('email streak copy matches the app', () => {
+  const today = new Date('2026-12-26T12:00:00');
+  for (let seed = 1; seed <= 200; seed++) {
+    const dates: string[] = [];
+    for (let d = 1; d <= 26; d++) {
+      if ((seed * 7919 + d * d * 104729) % 10 < 7) dates.push(`2026-12-${String(d).padStart(2, '0')}`);
+    }
+    expect(emailStreak(dates, today)).toEqual(calculateStreak(dates, today));
+  }
+});

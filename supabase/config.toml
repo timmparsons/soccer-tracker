@@ -22,6 +22,12 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/invite-players/deno.json"
 entrypoint = "./functions/invite-players/index.ts"
+
+[functions.send-emails]
+enabled = true
+verify_jwt = false
+import_map = "./functions/send-emails/deno.json"
+entrypoint = "./functions/send-emails/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/send-push/*.html" ]

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Unsubscribe | Master Touch</title>
+  <link rel="icon" type="image/png" href="/images/app-icon-180.png" />
+  <link rel="stylesheet" href="/css/style.css?v=3" />
+  <style>
+    .unsub { max-width: 420px; margin: 56px auto; padding: 0 20px; text-align: center; }
+    .unsub img { border-radius: 16px; display: block; margin: 0 auto 16px; }
+    .unsub-card { background: #fff; border: 1px solid #e8eef4; border-radius: 24px; padding: 28px; }
+    .unsub h1 { font-size: 26px; font-weight: 900; margin-bottom: 8px; }
+    .unsub p { color: var(--muted); font-weight: 600; }
+    .unsub .btn { display: block; width: 100%; margin-top: 20px; font-weight: 900; border: 0; cursor: pointer; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="unsub">
+    <img src="/images/app-icon-180.png" alt="Master Touch" width="72" height="72" />
+    <div class="unsub-card">
+      <h1 id="title">Stop these emails?</h1>
+      <p id="message">You won't get weekly recaps or updates from Master Touch. Password resets still work.</p>
+      <button class="btn" id="confirm" type="button">Unsubscribe</button>
+    </div>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const token = new URLSearchParams(location.search).get('t');
+
+    function show(title, message) {
+      $('title').textContent = title;
+      $('message').textContent = message;
+    }
+
+    function badLink() {
+      show("That link didn't work", 'Email tim@mastertouch.app and we will take you off the list.');
+      $('confirm').hidden = true;
+    }
+
+    if (!token) badLink();
+
+    $('confirm').addEventListener('click', async () => {
+      $('confirm').disabled = true;
+      try {
+        const res = await fetch(
+          `https://zlfrydgrxtozidcbuevs.supabase.co/functions/v1/send-emails?unsubscribe=${encodeURIComponent(token)}`,
+          { method: 'POST' },
+        );
+        if (res.status === 400 || res.status === 404) return badLink();
+        if (!res.ok) throw new Error();
+        show("You're unsubscribed", 'No more recaps or updates. Your account and training are untouched.');
+        $('confirm').hidden = true;
+      } catch {
+        show('Something went wrong', 'Please try again in a minute.');
+        $('confirm').disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
