@@ -19,7 +19,7 @@ export interface RecapStats {
   touches: number;
   prevTouches: number;
   isFirstWeek: boolean;
-  daysTrained: number;
+  trainedDays: boolean[]; // Sunday to Saturday
   goalDays: number;
   streak: number;
   teamName: string | null;
@@ -31,6 +31,7 @@ const esc = (s: string) =>
 
 const num = (n: number) => n.toLocaleString('en-US');
 const plural = (n: number, word: string, many = `${word}s`) => `${num(n)} ${n === 1 ? word : many}`;
+const daysTrained = (s: RecapStats) => s.trainedDays.filter(Boolean).length;
 const firstName = (name: string) => name.trim().split(/\s+/)[0];
 
 const shift = (dateStr: string, days: number) => {
@@ -49,6 +50,8 @@ export function lastFullWeek(todayStr: string): Week {
     prevEnd: shift(thisSunday, -8),
   };
 }
+
+export const weekDates = (week: Week): string[] => [0, 1, 2, 3, 4, 5, 6].map((i) => shift(week.start, i));
 
 // Never tells a player they came last or near it: a rank only shows for a top-3
 // finish with someone behind them, otherwise the gap to the next spot if it's
@@ -85,22 +88,70 @@ function changeLine(s: RecapStats): string {
 }
 
 function goalLine(s: RecapStats): string {
-  return s.daysTrained >= s.goalDays
-    ? `Weekly goal hit: trained ${plural(s.daysTrained, 'day')}, goal was ${s.goalDays}.`
-    : `Trained ${s.daysTrained} of a ${s.goalDays}-day goal.`;
+  const days = daysTrained(s);
+  return days >= s.goalDays
+    ? `Weekly goal hit: trained ${plural(days, 'day')}, goal was ${s.goalDays}.`
+    : `Trained ${days} of a ${s.goalDays}-day goal.`;
 }
 
-function layout(heading: string, body: string, unsubscribeUrl: string) {
-  return `<!doctype html><html><body style="margin:0;background:#F5F7FA;font-family:-apple-system,Helvetica,Arial,sans-serif;color:#1a1a2e">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#fff;border-radius:24px;overflow:hidden;border:1px solid #e8eef4">
-<tr><td style="background:#1a1a2e;padding:28px;color:#fff">
-<div style="font-size:12px;font-weight:900;letter-spacing:2px;color:#ffb724">MASTER TOUCH</div>
-<h1 style="margin:12px 0 0;font-size:26px;line-height:1.2;font-weight:900">${heading}</h1>
+// Email HTML has to be tables and inline styles. Colours, radii and the day
+// dots follow the app's home screen (constants/colors.ts, WeeklyGoalCard).
+const FONT = 'font-family:-apple-system,BlinkMacSystemFont,Roboto,Helvetica,Arial,sans-serif';
+
+const unsubscribeButton = (url: string) =>
+  `<a href="${url}" style="display:inline-block;padding:10px 18px;border:1px solid #cfd8dc;border-radius:14px;background:#ffffff;color:#78909C;font-size:13px;font-weight:700;text-decoration:none">Unsubscribe</a>`;
+
+const page = (background: string, content: string) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:${background};${FONT};color:#1a1a2e">${content}</body></html>`;
+
+const card = (content: string, background = '#ffffff', color = '#1a1a2e') =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 12px"><tr><td bgcolor="${background}" style="background:${background};color:${color};border-radius:20px;padding:18px 20px;font-size:15px;line-height:1.5;font-weight:600">${content}</td></tr></table>`;
+
+const label = (text: string, color: string) =>
+  `<div style="font-size:12px;font-weight:700;letter-spacing:1.5px;color:${color};margin:0 0 4px">${text}</div>`;
+
+function touchesCard(s: RecapStats): string {
+  const streak = s.streak > 0
+    ? `<td align="right" valign="top"><span style="display:inline-block;background:#ffb724;color:#1a1a2e;font-size:13px;font-weight:900;border-radius:12px;padding:6px 12px;white-space:nowrap">${num(s.streak)} day streak</span></td>`
+    : '';
+  return card(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td>${label('TOUCHES', '#78909C')}<div style="font-size:44px;line-height:1.1;font-weight:900;color:#1f89ee">${num(s.touches)}</div></td>${streak}</tr></table><div style="margin-top:8px">${changeLine(s)}</div>`,
+  );
+}
+
+function goalCard(s: RecapStats): string {
+  const days = daysTrained(s);
+  const hit = days >= s.goalDays;
+  const dots = s.trainedDays
+    .map((done, i) => {
+      const background = done ? (hit ? '#ffffff' : '#1f89ee') : hit ? '#5abf71' : '#E6ECF3';
+      const tick = done ? '&#10003;' : '&nbsp;';
+      return `<td align="center" width="14%"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" width="30" height="30" bgcolor="${background}" style="width:30px;height:30px;border-radius:15px;background:${background};color:${hit ? '#31af4d' : '#ffffff'};font-size:15px;line-height:30px;font-weight:900">${tick}</td></tr></table><div style="font-size:11px;font-weight:700;margin-top:4px">${'SMTWTFS'[i]}</div></td>`;
+    })
+    .join('');
+  const message = hit ? 'Weekly goal hit!' : `${plural(s.goalDays - days, 'day')} short of the goal. New week, new shot at it.`;
+  return card(
+    `<div style="margin:0 0 12px"><span style="font-size:28px;font-weight:900;color:${hit ? '#ffffff' : '#1f89ee'}">${days}</span><span style="font-size:16px;font-weight:900"> ${days === 1 ? 'day' : 'days'} trained</span> <span style="font-size:14px">(goal ${s.goalDays})</span></div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${dots}</tr></table><div style="margin-top:12px">${message}</div>`,
+    hit ? '#31af4d' : '#ffffff',
+    hit ? '#ffffff' : '#1a1a2e',
+  );
+}
+
+function recapHtml(heading: string, greeting: string, cards: string, unsubscribeUrl: string): string {
+  return page(
+    '#F4F7FB',
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#F4F7FB"><tr><td align="center" style="padding:16px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px">
+<tr><td bgcolor="#1f89ee" style="background:#1f89ee;border-radius:20px;padding:6px 16px 6px 8px;color:#ffffff">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr><td width="64"><img src="https://mastertouch.app/images/app-icon-180.png" width="64" height="64" alt="Master Touch" style="display:block;border:0"></td>
+<td style="padding-left:4px;color:#ffffff"><div style="font-size:11px;font-weight:900;letter-spacing:2px">MASTER TOUCH</div>
+<h1 style="margin:2px 0 0;font-size:22px;line-height:1.2;font-weight:900">${esc(heading)}</h1></td></tr></table>
 </td></tr>
-<tr><td style="padding:24px 28px;font-size:16px;line-height:1.55">${body}</td></tr></table>
-<p style="font-size:12px;color:#78909C;margin:16px 0 0">You get this because you have a Master Touch account. <a href="${unsubscribeUrl}" style="color:#78909C">Unsubscribe</a></p>
-</td></tr></table></body></html>`;
+<tr><td style="padding:18px 0 0"><p style="margin:0 8px 14px;font-size:16px;font-weight:700">${esc(greeting)}</p>${cards}</td></tr>
+<tr><td align="center" style="padding:12px 0 8px;font-size:12px;color:#78909C"><p style="margin:0 0 12px">You get this because you have a Master Touch account.</p>${unsubscribeButton(unsubscribeUrl)}</td></tr>
+</table></td></tr></table>`,
+  );
 }
 
 // Null means don't send: nothing logged for two weeks running
@@ -108,9 +159,8 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
   const name = firstName(s.playerName);
   const greeting = `Hi ${firstName(s.parentName || s.playerName)},`;
   const footer = `Unsubscribe: ${unsubscribeUrl}`;
-  const p = (line: string) => `<p style="margin:0 0 12px">${esc(line)}</p>`;
 
-  if (s.touches === 0 && s.daysTrained === 0) {
+  if (s.touches === 0 && daysTrained(s) === 0) {
     if (s.prevTouches === 0) return null;
     const lines = [
       `No training logged last week. The week before was ${num(s.prevTouches)} touches, so we know what ${name} can do.`,
@@ -119,14 +169,14 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
     return {
       subject: `${name}, new week, clean slate`,
       text: [greeting, '', ...lines, '', footer].join('\n'),
-      html: layout('New week, clean slate', [greeting, ...lines].map(p).join(''), unsubscribeUrl),
+      html: recapHtml('New week, clean slate', greeting, card(lines.map(esc).join('<br><br>')), unsubscribeUrl),
     };
   }
 
   const team = teamLines(s);
-  const lines = [changeLine(s), goalLine(s)];
-  const stat = (value: string, label: string) =>
-    `<td align="center" width="33%" style="padding:16px 4px"><div style="font-size:24px;font-weight:900;color:#1f89ee">${value}</div><div style="font-size:12px;font-weight:700;color:#78909C">${label}</div></td>`;
+  const teamCard = team.length
+    ? card(`${label(esc(s.teamName!.toUpperCase()), '#78909C')}${team.map(esc).join('<br>')}`)
+    : '';
 
   return {
     subject: s.touches > 0 ? `${name}'s week: ${plural(s.touches, 'touch', 'touches')}` : `${name}'s week in training`,
@@ -136,25 +186,20 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
       `Here's ${name}'s week on Master Touch.`,
       '',
       `Touches: ${num(s.touches)}`,
-      `Days trained: ${s.daysTrained}`,
+      `Days trained: ${daysTrained(s)}`,
       ...(s.streak > 0 ? [`Streak: ${plural(s.streak, 'day')}`] : []),
       '',
-      ...lines,
+      changeLine(s),
+      goalLine(s),
       ...(team.length ? ['', ...team] : []),
       '',
       footer,
     ].join('\n'),
-    html: layout(
-      `${esc(name)}'s week`,
-      `${p(greeting)}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f7ff;border-radius:16px;margin:0 0 20px"><tr>${stat(num(s.touches), 'TOUCHES')}${stat(String(s.daysTrained), 'DAYS TRAINED')}${s.streak > 0 ? stat(String(s.streak), 'DAY STREAK') : ''}</tr></table>
-${lines.map(p).join('')}${team.length ? `<h2 style="font-size:16px;font-weight:900;margin:20px 0 8px">The team</h2>${team.map(p).join('')}` : ''}`,
-      unsubscribeUrl,
-    ),
+    html: recapHtml(`${name}'s week`, greeting, touchesCard(s) + goalCard(s) + teamCard, unsubscribeUrl),
   };
 }
 
-// Plain text on purpose, so it reads like a person wrote it and gets replies
+// Barely styled on purpose, so it reads like a person wrote it and gets replies
 export function welcomeEmail(
   opts: { playerName: string; parentName: string | null },
   unsubscribeUrl: string,
@@ -162,20 +207,19 @@ export function welcomeEmail(
   const thanks = opts.parentName
     ? `Thanks for signing ${firstName(opts.playerName)} up for Master Touch.`
     : 'Thanks for signing up for Master Touch.';
+  const paragraphs = [
+    `Hi ${firstName(opts.parentName || opts.playerName)},`,
+    `I'm Tim, and I make Master Touch. ${thanks}`,
+    "Now that you've had a day with it: what's the one thing you'd change?",
+    'Just hit reply. It comes straight to me, and I read every one.',
+    'Tim',
+  ];
   return {
     subject: "What's the one thing you'd change?",
-    text: [
-      `Hi ${firstName(opts.parentName || opts.playerName)},`,
-      '',
-      `I'm Tim, and I make Master Touch. ${thanks}`,
-      '',
-      "Now that you've had a day with it: what's the one thing you'd change?",
-      '',
-      'Just hit reply. It comes straight to me, and I read every one.',
-      '',
-      'Tim',
-      '',
-      `Don't want emails from Master Touch? ${unsubscribeUrl}`,
-    ].join('\n'),
+    text: [...paragraphs, `Unsubscribe: ${unsubscribeUrl}`].join('\n\n'),
+    html: page(
+      '#ffffff',
+      `<div style="max-width:520px;padding:16px;font-size:16px;line-height:1.5">${paragraphs.map((p) => `<p style="margin:0 0 16px">${esc(p)}</p>`).join('')}<div style="margin-top:32px">${unsubscribeButton(unsubscribeUrl)}</div></div>`,
+    ),
   };
 }

@@ -3,6 +3,7 @@ import {
   lastFullWeek,
   recapEmail,
   teamLines,
+  weekDates,
   welcomeEmail,
   type RecapStats,
 } from '@/supabase/functions/send-emails/content';
@@ -16,7 +17,7 @@ const stats = (over: Partial<RecapStats> = {}): RecapStats => ({
   touches: 2000,
   prevTouches: 1500,
   isFirstWeek: false,
-  daysTrained: 4,
+  trainedDays: [true, true, false, true, false, false, true],
   goalDays: 4,
   streak: 6,
   teamName: 'Rovers',
@@ -33,6 +34,20 @@ describe('lastFullWeek', () => {
       prevEnd: '2026-12-19',
     });
   });
+});
+
+it('weekDates runs Sunday to Saturday', () => {
+  const dates = weekDates(lastFullWeek('2026-12-27'));
+  expect(dates).toHaveLength(7);
+  expect([dates[0], dates[6]]).toEqual(['2026-12-20', '2026-12-26']);
+});
+
+it('puts the unsubscribe link behind a button in both emails', () => {
+  const names = { playerName: 'Sam', parentName: null };
+  for (const email of [recapEmail(stats(), URL)!, welcomeEmail(names, URL)]) {
+    expect(email.html).toMatch(/<a href="[^"]+"[^>]*>Unsubscribe<\/a>/);
+    expect(email.html!.split(URL)).toHaveLength(2);
+  }
 });
 
 describe('teamLines', () => {
@@ -68,8 +83,8 @@ describe('recapEmail', () => {
   });
 
   it('nudges after one empty week, then goes quiet', () => {
-    expect(recapEmail(stats({ touches: 0, daysTrained: 0 }), URL)!.subject).toContain('clean slate');
-    expect(recapEmail(stats({ touches: 0, daysTrained: 0, prevTouches: 0 }), URL)).toBeNull();
+    expect(recapEmail(stats({ touches: 0, trainedDays: Array(7).fill(false) }), URL)!.subject).toContain('clean slate');
+    expect(recapEmail(stats({ touches: 0, trainedDays: Array(7).fill(false), prevTouches: 0 }), URL)).toBeNull();
   });
 
   it('does not imply a new player took time off', () => {

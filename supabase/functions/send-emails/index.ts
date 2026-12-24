@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { type Email, lastFullWeek, recapEmail, welcomeEmail } from './content.ts';
+import { type Email, lastFullWeek, recapEmail, weekDates, welcomeEmail } from './content.ts';
 import { calculateStreak } from './streak.ts';
 
 // Cron: POST { job: 'welcome' | 'recap', dryRun?: boolean } with x-cron-secret.
@@ -188,7 +188,7 @@ async function buildRecap(todayStr: string): Promise<Outgoing[]> {
         touches: touches.get(p.id) ?? 0,
         prevTouches: prevTouches.get(p.id) ?? 0,
         isFirstWeek: !dates.some((d) => d < week.start),
-        daysTrained: dates.filter((d) => d >= week.start).length,
+        trainedDays: weekDates(week).map((d) => dates.includes(d)),
         goalDays: goalDays.get(p.id) ?? DEFAULT_WEEKLY_GOAL_DAYS,
         streak: calculateStreak(dates, new Date(`${week.end}T12:00:00`)).currentStreak,
         teamName: (p.team_id && teamNames.get(p.team_id)) || null,
@@ -221,9 +221,23 @@ const postToResend = (key: string, batch: Outgoing[]) =>
 async function sendSample(job: 'welcome' | 'recap', to: string) {
   const key = Deno.env.get('RESEND_API_KEY');
   if (!key) throw new Error('RESEND_API_KEY is not set');
-  // A real unsubscribe link if the address has an account, a dead one if not
-  const user = (await fetchUsers()).find((u) => u.email.toLowerCase() === to.toLowerCase());
-  const token = (user && (await fetchTokens([user.id])).get(user.id)) || '00000000-0000-0000-0000-000000000000';
+  // Borrow a test account's token, so the button really works without opting out a real player
+  const { data: tester, error: testerError } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('is_test_account', true)
+    .order('id')
+    .limit(1)
+    .single();
+  if (testerError) throw new Error(testerError.message);
+  await fetchTokens([tester.id]);
+  const { data: prefs, error: prefsError } = await supabase
+    .from('email_preferences')
+    .select('token')
+    .eq('user_id', tester.id)
+    .single();
+  if (prefsError) throw new Error(prefsError.message);
+  const token = prefs.token as string;
   const names = { playerName: 'Sam Jones', parentName: 'Alex Jones' };
   const email = job === 'welcome'
     ? welcomeEmail(names, unsubscribeUrl(token))
@@ -233,7 +247,7 @@ async function sendSample(job: 'welcome' | 'recap', to: string) {
         touches: 4250,
         prevTouches: 3600,
         isFirstWeek: false,
-        daysTrained: 5,
+        trainedDays: [true, true, false, true, true, false, true],
         goalDays: 4,
         streak: 9,
         teamName: 'Rovers U12',
@@ -244,7 +258,7 @@ async function sendSample(job: 'welcome' | 'recap', to: string) {
   const res = await postToResend(key, [{ userId: '', to, token, email }]);
   const body = await res.text();
   if (!res.ok) console.error('Resend error', res.status, body);
-  return json({ ok: res.ok, hasAccount: !!user, resend: body }, res.ok ? 200 : 502);
+  return json({ ok: res.ok, resend: body }, res.ok ? 200 : 502);
 }
 
 // Claims each email in email_log before sending, so a rerun can't double-send
