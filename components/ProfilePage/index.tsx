@@ -11,6 +11,7 @@ import { useAndroidModalKeyboard } from '@/hooks/useAndroidModalKeyboard';
 import { useClubSearch } from '@/hooks/useClubSearch';
 import { useCoachTeams } from '@/hooks/useCoachTeams';
 import { useCreateClub } from '@/hooks/useCreateClub';
+import { useEmailOptIn, useSetEmailOptIn } from '@/hooks/useEmailOptIn';
 import { useProfile } from '@/hooks/useProfile';
 import { useUserSquadBadges } from '@/hooks/useSquadBadges';
 import { useActiveStreak, useTouchTracking } from '@/hooks/useTouchTracking';
@@ -38,6 +39,7 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -67,6 +69,8 @@ const ProfilePage = () => {
     profile?.is_coach ? user?.id : undefined,
   );
   const { mutateAsync: updateProfile } = useUpdateProfile(user?.id);
+  const { data: emailOptIn } = useEmailOptIn(user?.id);
+  const { mutate: setEmailOptIn, isPending: savingEmailOptIn } = useSetEmailOptIn(user?.id);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [showTargetModal, setShowTargetModal] = useState(false);
   const [customTarget, setCustomTarget] = useState('');
@@ -578,6 +582,21 @@ const ProfilePage = () => {
     } finally {
       setSavingLocation(false);
     }
+  };
+
+  const handleToggleEmails = (enabled: boolean) => {
+    const save = () =>
+      setEmailOptIn(enabled, {
+        onError: () => Alert.alert('Error', 'Failed to update email settings.'),
+      });
+    if (!enabled || profile?.parent_name) {
+      save();
+      return;
+    }
+    Alert.alert('Are you 18 or over?', 'We only send recap emails to adults.', [
+      { text: 'No', style: 'cancel' },
+      { text: "Yes, I'm 18+", onPress: save },
+    ]);
   };
 
   const handleSetVisibility = async (val: 'everyone' | 'team') => {
@@ -1381,6 +1400,30 @@ const ProfilePage = () => {
                         color='#B0BEC5'
                       />
                     </TouchableOpacity>
+
+                    <View style={styles.settingsDivider} />
+
+                    {/* Recap emails */}
+                    <View style={styles.settingsRow}>
+                      <View style={[styles.settingsRowLeft, styles.settingsRowLeftFlex]}>
+                        <View style={styles.settingsIconBg}>
+                          <Ionicons name='mail' size={20} color='#1f89ee' />
+                        </View>
+                        <View style={styles.settingsTextFlex}>
+                          <Text style={styles.settingsLabel}>Weekly Recap Emails</Text>
+                          <Text style={styles.settingsValue}>
+                            {profile?.parent_name ? 'Sent to the parent email' : 'Adults only (18+)'}
+                          </Text>
+                        </View>
+                      </View>
+                      <Switch
+                        value={emailOptIn ?? false}
+                        onValueChange={handleToggleEmails}
+                        disabled={emailOptIn === undefined || savingEmailOptIn}
+                        trackColor={{ true: '#1f89ee' }}
+                        accessibilityLabel='Weekly recap emails'
+                      />
+                    </View>
 
                     <View style={styles.settingsDivider} />
 

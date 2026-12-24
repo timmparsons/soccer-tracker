@@ -1,5 +1,6 @@
 import { calculateStreak } from '@/lib/streak';
 import {
+  isAdultAccount,
   lastFullWeek,
   recapEmail,
   teamLines,
@@ -23,6 +24,21 @@ const stats = (over: Partial<RecapStats> = {}): RecapStats => ({
   teamName: 'Rovers',
   teamTouches: [5000, 4000, 3000, 2000, 1000, 0],
   ...over,
+});
+
+describe('isAdultAccount', () => {
+  const player = { parent_name: null, is_coach: false };
+
+  it('blocks a player account nobody has confirmed', () => {
+    expect(isAdultAccount(player, false)).toBe(false);
+    expect(isAdultAccount({ parent_name: ' ', is_coach: null }, false)).toBe(false);
+  });
+
+  it('allows parents, coaches and confirmed adults', () => {
+    expect(isAdultAccount({ ...player, parent_name: 'Alex' }, false)).toBe(true);
+    expect(isAdultAccount({ ...player, is_coach: true }, false)).toBe(true);
+    expect(isAdultAccount(player, true)).toBe(true);
+  });
 });
 
 describe('lastFullWeek', () => {

@@ -1,5 +1,5 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { type Email, lastFullWeek, recapEmail, weekDates, welcomeEmail } from './content.ts';
+import { type Email, isAdultAccount, lastFullWeek, recapEmail, weekDates, welcomeEmail } from './content.ts';
 import { calculateStreak } from './streak.ts';
 
 // Cron: POST { job: 'welcome' | 'recap', dryRun?: boolean } with x-cron-secret.
@@ -83,23 +83,28 @@ const fetchProfiles = () =>
       .range(from, to),
   );
 
+interface EmailPref {
+  token: string;
+  adultConfirmed: boolean;
+}
+
 // Unsubscribe token for everyone still opted in
-async function fetchTokens(userIds: string[]): Promise<Map<string, string>> {
+async function fetchPrefs(userIds: string[]): Promise<Map<string, EmailPref>> {
   if (userIds.length > 0) {
     const { error } = await supabase
       .from('email_preferences')
       .upsert(userIds.map((user_id) => ({ user_id })), { onConflict: 'user_id', ignoreDuplicates: true });
     if (error) throw new Error(error.message);
   }
-  const rows = await fetchAll<{ user_id: string; token: string }>((from, to) =>
+  const rows = await fetchAll<{ user_id: string; token: string; adult_confirmed_at: string | null }>((from, to) =>
     supabase
       .from('email_preferences')
-      .select('user_id, token')
+      .select('user_id, token, adult_confirmed_at')
       .is('unsubscribed_at', null)
       .order('user_id')
       .range(from, to),
   );
-  return new Map(rows.map((r) => [r.user_id, r.token]));
+  return new Map(rows.map((r) => [r.user_id, { token: r.token, adultConfirmed: r.adult_confirmed_at !== null }]));
 }
 
 async function buildWelcome(): Promise<Outgoing[]> {
@@ -109,12 +114,13 @@ async function buildWelcome(): Promise<Outgoing[]> {
     (u) => now - u.createdAt >= DAY_MS && now - u.createdAt < 3 * DAY_MS,
   );
   const profiles = new Map((await fetchProfiles()).map((p) => [p.id, p]));
-  const tokens = await fetchTokens(users.map((u) => u.id));
+  const prefs = await fetchPrefs(users.map((u) => u.id));
 
   return users.flatMap((u) => {
     const profile = profiles.get(u.id);
-    const token = tokens.get(u.id);
-    if (!profile || !token) return [];
+    const pref = prefs.get(u.id);
+    if (!profile || !pref || !isAdultAccount(profile, pref.adultConfirmed)) return [];
+    const { token } = pref;
     const email = welcomeEmail(
       { playerName: playerName(profile), parentName: profile.parent_name },
       unsubscribeUrl(token),
@@ -173,12 +179,13 @@ async function buildRecap(todayStr: string): Promise<Outgoing[]> {
   const teamNames = new Map((teams ?? []).map((t) => [t.id as string, t.name as string]));
   const goalDays = new Map(goals.map((g) => [g.user_id, g.weekly_goal_days]));
   const emails = new Map(users.map((u) => [u.id, u.email]));
-  const tokens = await fetchTokens(players.filter((p) => emails.has(p.id)).map((p) => p.id));
+  const prefs = await fetchPrefs(players.filter((p) => emails.has(p.id)).map((p) => p.id));
 
   return players.flatMap((p) => {
     const to = emails.get(p.id);
-    const token = tokens.get(p.id);
-    if (!to || !token) return [];
+    const pref = prefs.get(p.id);
+    if (!to || !pref || !isAdultAccount(p, pref.adultConfirmed)) return [];
+    const { token } = pref;
     // Streak as it stood on Saturday night, whichever day this runs
     const dates = [...(activeDates.get(p.id) ?? [])].filter((d) => d <= week.end);
     const email = recapEmail(
@@ -230,7 +237,7 @@ async function sendSample(job: 'welcome' | 'recap', to: string) {
     .limit(1)
     .single();
   if (testerError) throw new Error(testerError.message);
-  await fetchTokens([tester.id]);
+  await fetchPrefs([tester.id]);
   const { data: prefs, error: prefsError } = await supabase
     .from('email_preferences')
     .select('token')

@@ -54,6 +54,9 @@ interface OnboardingData {
   teamName: string;
   // Set when they arrived from an invite link or typed a team code
   invite: InviteTarget | null;
+  // null until they touch the checkbox: on for parents and coaches, off for
+  // players, who might be kids
+  emailOptIn: boolean | null;
 }
 
 const PLAYER_STEPS = [
@@ -96,6 +99,7 @@ export default function OnboardingScreen() {
     team: null,
     teamName: '',
     invite: null,
+    emailOptIn: null,
   });
 
   // Opened from an invite link: fill in the team and go straight to sign-up
@@ -462,6 +466,7 @@ function CreateAccountScreen({
   const [checkingCode, setCheckingCode] = useState(false);
   const isChild = data.accountFor === 'child';
   const isCoach = data.accountFor === 'coach';
+  const emailOptIn = data.emailOptIn ?? (isChild || isCoach);
 
   const handleApplyCode = async () => {
     const code = parseInviteCode(codeInput);
@@ -630,6 +635,10 @@ function CreateAccountScreen({
         .eq('id', userId);
       if (profileError) throw profileError;
 
+      // Not fatal: they can change it from their profile
+      const { error: emailError } = await supabase.rpc('set_email_opt_in', { p_enabled: emailOptIn });
+      if (emailError) console.warn('Saving email preference failed:', emailError.message);
+
       if (isCoach) {
         // A club nobody owns yet (often one a player added) becomes theirs to manage
         if (clubId) await supabase.rpc('claim_club', { p_club_id: clubId });
@@ -709,7 +718,7 @@ function CreateAccountScreen({
                   <TouchableOpacity
                     key={value}
                     style={[s.segment, active && s.segmentActive]}
-                    onPress={() => onChange({ accountFor: value })}
+                    onPress={() => onChange({ accountFor: value, emailOptIn: null })}
                     activeOpacity={0.8}
                   >
                     <Text style={[s.segmentText, active && s.segmentTextActive]}>{label}</Text>
@@ -875,6 +884,27 @@ function CreateAccountScreen({
               )}
             </>
           )}
+
+          <TouchableOpacity
+            style={s.emailOptInRow}
+            onPress={() => onChange({ emailOptIn: !emailOptIn })}
+            activeOpacity={0.8}
+            accessibilityRole='checkbox'
+            accessibilityState={{ checked: emailOptIn }}
+          >
+            <Ionicons
+              name={emailOptIn ? 'checkbox' : 'square-outline'}
+              size={24}
+              color={emailOptIn ? '#1f89ee' : '#78909C'}
+            />
+            <Text style={s.emailOptInText}>
+              {isChild
+                ? "Email me my child's weekly training recap and the odd update. Unsubscribe anytime."
+                : isCoach
+                  ? 'Email me the odd update about Master Touch. Unsubscribe anytime.'
+                  : "I'm 18 or over. Email me a weekly training recap and the odd update. Unsubscribe anytime."}
+            </Text>
+          </TouchableOpacity>
 
           {error && <Text style={s.signupError}>{error}</Text>}
 
@@ -1371,6 +1401,19 @@ const s = StyleSheet.create({
     fontSize: 16,
     color: '#1a1a2e',
     fontWeight: '600',
+  },
+  emailOptInRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 16,
+  },
+  emailOptInText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#78909C',
+    lineHeight: 18,
   },
   signupError: {
     color: '#E53935',

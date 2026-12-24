@@ -199,6 +199,12 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
   };
 }
 
+// Kids can sign up with their own email, so an account nobody has vouched for gets nothing
+export const isAdultAccount = (
+  p: { parent_name: string | null; is_coach: boolean | null },
+  adultConfirmed: boolean,
+): boolean => adultConfirmed || !!p.is_coach || !!p.parent_name?.trim();
+
 // Barely styled on purpose, so it reads like a person wrote it and gets replies
 export function welcomeEmail(
   opts: { playerName: string; parentName: string | null },
