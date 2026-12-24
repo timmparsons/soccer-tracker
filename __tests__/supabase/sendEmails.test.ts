@@ -37,9 +37,13 @@ describe('lastFullWeek', () => {
 
 describe('teamLines', () => {
   it('shows the gap instead of the rank outside the top 3', () => {
-    const text = teamLines(stats()).join(' ');
-    expect(text).toContain('1,001 more touches would have moved up a spot');
+    const text = teamLines(stats({ touches: 2500 })).join(' ');
+    expect(text).toContain('501 more touches would have moved up a spot');
     expect(text).not.toMatch(/4th|on the team/);
+  });
+
+  it('leaves out a gap that is out of reach', () => {
+    expect(teamLines(stats({ touches: 1000, teamTouches: [23000, 1000] }))).toHaveLength(1);
   });
 
   it('shows a top-3 rank', () => {
@@ -70,6 +74,11 @@ describe('recapEmail', () => {
 
   it('does not imply a new player took time off', () => {
     expect(recapEmail(stats({ prevTouches: 0, isFirstWeek: true }), URL)!.text).toContain('First week on the board');
+  });
+
+  it('leaves out a zero streak', () => {
+    const email = recapEmail(stats({ streak: 0 }), URL)!;
+    expect(email.text + email.html).not.toMatch(/streak/i);
   });
 
   it('escapes names in the html', () => {

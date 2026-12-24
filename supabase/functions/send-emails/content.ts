@@ -51,7 +51,8 @@ export function lastFullWeek(todayStr: string): Week {
 }
 
 // Never tells a player they came last or near it: a rank only shows for a top-3
-// finish with someone behind them, otherwise it's the gap to the next spot.
+// finish with someone behind them, otherwise the gap to the next spot if it's
+// within reach (no more than half of what they did this week).
 export function teamLines(s: RecapStats): string[] {
   const active = s.teamTouches.filter((t) => t > 0);
   if (!s.teamName || s.touches <= 0 || active.length < 2) return [];
@@ -66,7 +67,10 @@ export function teamLines(s: RecapStats): string[] {
   if (rank <= 3 && hasSomeoneBehind) {
     lines.push(`That was ${['1st', '2nd', '3rd'][rank - 1]} on the team.`);
   } else if (ahead.length > 0) {
-    lines.push(`${plural(Math.min(...ahead) - s.touches + 1, 'more touch', 'more touches')} would have moved up a spot.`);
+    const gap = Math.min(...ahead) - s.touches + 1;
+    if (gap <= s.touches / 2) {
+      lines.push(`${plural(gap, 'more touch', 'more touches')} would have moved up a spot.`);
+    }
   }
   return lines;
 }
@@ -133,7 +137,7 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
       '',
       `Touches: ${num(s.touches)}`,
       `Days trained: ${s.daysTrained}`,
-      `Streak: ${plural(s.streak, 'day')}`,
+      ...(s.streak > 0 ? [`Streak: ${plural(s.streak, 'day')}`] : []),
       '',
       ...lines,
       ...(team.length ? ['', ...team] : []),
@@ -143,7 +147,7 @@ export function recapEmail(s: RecapStats, unsubscribeUrl: string): Email | null 
     html: layout(
       `${esc(name)}'s week`,
       `${p(greeting)}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f7ff;border-radius:16px;margin:0 0 20px"><tr>${stat(num(s.touches), 'TOUCHES')}${stat(String(s.daysTrained), 'DAYS TRAINED')}${stat(String(s.streak), 'DAY STREAK')}</tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0f7ff;border-radius:16px;margin:0 0 20px"><tr>${stat(num(s.touches), 'TOUCHES')}${stat(String(s.daysTrained), 'DAYS TRAINED')}${s.streak > 0 ? stat(String(s.streak), 'DAY STREAK') : ''}</tr></table>
 ${lines.map(p).join('')}${team.length ? `<h2 style="font-size:16px;font-weight:900;margin:20px 0 8px">The team</h2>${team.map(p).join('')}` : ''}`,
       unsubscribeUrl,
     ),
